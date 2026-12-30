@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowUp, Minus, Plus, X, Armchair, Coins, Eye } from 'lucide-vue-next'
+import { ArrowUp, Minus, Plus, X, Armchair, Eye } from 'lucide-vue-next'
+import RefillAction from './RefillAction.vue'
 import { table, mine, seconds, remaining, send, fmt, status, notify } from './game'
 
 const opened = ref(false)
@@ -62,11 +63,10 @@ function move(action:string) {
         <template v-else>{{legal.matched?'加注':'下注'}}<ArrowUp :size="17"/></template>
       </button>
     </template>
-    <button v-else-if="table.canRefill" class="primary" @click="send('refill')"><Coins/>补充 {{fmt(table.refillAmount)}}</button>
+    <RefillAction v-else-if="table.refillsLeft!==null"/>
     <div v-else-if="table.watchOnly && (mine || table.queue)" class="watch-status" role="status">
       <Eye :size="18"/>
       <span v-if="table.queue">观战中 · 候补第 {{table.queue}} 位</span>
-      <span v-else-if="!table.me.stack">本轮观战 · 结算后可补充筹码</span>
       <span v-else>本轮观战 · 下一手自动加入</span>
     </div>
     <button v-else-if="!mine||mine.leaving" class="primary" @click="send('join')">

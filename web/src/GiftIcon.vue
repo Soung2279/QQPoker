@@ -4,7 +4,16 @@ defineProps<{item: Gift}>()
 </script>
 <template>
   <svg viewBox="0 0 64 64" aria-hidden="true" class="gift-icon">
-    <g v-if="item==='flower'" stroke-linejoin="round">
+    <g v-if="item==='tip'" transform="rotate(10 32 32)">
+      <rect x="10" y="4" width="44" height="56" rx="7" fill="#c5222a" stroke="#8e1824" stroke-width="2"/>
+      <rect x="13" y="7" width="38" height="50" rx="5" fill="#f93b31" stroke="#ffb142"/>
+      <path d="M10 13Q10 4 17 4H47Q54 4 54 13V20Q32 38 10 20Z" fill="#ff6042" stroke="#ffbd48" stroke-width="2"/>
+      <circle cx="32" cy="29" r="11" fill="#ae2917"/>
+      <circle cx="32" cy="27" r="10" fill="#ffbc22" stroke="#fff097" stroke-width="2"/>
+      <path d="M32 19Q34 26 40 27Q34 29 32 35Q30 29 24 27Q30 25 32 19" fill="#fff8af"/>
+      <path d="M20 49H44" stroke="#ffc269" stroke-linecap="round" stroke-width="2"/>
+    </g>
+    <g v-else-if="item==='flower'" stroke-linejoin="round">
       <path d="M27 56Q21 47 7 42Q20 39 26 45Q24 37 31 24L36 26Q28 42 32 45Q37 35 52 38Q38 50 33 52L34 61L29 61Z"
         fill="#53bf73" stroke="#135750" stroke-width="2"/>
       <path d="M30 58Q26 43 33 29M30 51L40 43M27 51L17 45" stroke="#ade67a" fill="none" stroke-width="2"/>

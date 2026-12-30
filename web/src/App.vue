@@ -11,7 +11,7 @@ import Avatar from './Avatar.vue'
 import GroupChat from './GroupChat.vue'
 import {
   connect, table as t, status, toast, notify, rounds, send, sound, effect, motion,
-  mine, ownQQ, people, ranking, avatarStyle, fmt, signed, independent, changeAccount, chat, listening, remote, invitation
+  mine, ownQQ, people, ranking, avatarStyle, fmt, signed, independent, changeAccount, chat, listening, remote, invitation, reaction
 } from './game'
 
 const panel = ref('')
@@ -94,6 +94,9 @@ const clock = (time:number)=>new Date(time*1000).toLocaleTimeString('zh-CN',{hou
 const when = (d:string)=>new Date(d).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
 watch(()=>t.value?.phase, phase=>{
   if (phase==='result'&&!t.value?.watchOnly&&['history','ranking'].includes(panel.value)) send(panel.value)
+})
+watch(reaction,event=>{
+  if(event?.item==='tip' && panel.value==='ranking') send('ranking')
 })
 watch(()=>t.value?.watchOnly, (watching, wasWatching)=>{
   if(watching) panel.value=''
@@ -212,7 +215,7 @@ onMounted(()=>{
               <button v-if="!mine?.away" class="row full" @click="open('invite')"><UserPlus/>邀请入桌<ChevronRight/></button>
               <button v-if="!mine?.away" class="row full" @click="open('bots')"><Bot/>管理陪练<ChevronRight/></button>
               <button class="row full" @click="open('guide')"><BookOpen/>牌型说明<ChevronRight/></button>
-              <button v-if="mine?.away || (mine?.active && !mine.leaving && t.me.stack)" class="row full away-option"
+              <button v-if="mine?.away || (mine?.active && !mine.leaving && t.me.stack>0)" class="row full away-option"
                 @click="send(mine.away?'resume':'away'); open('')"><Coffee/>
                 <span>{{mine.away?'返回对局':'暂离托管'}}<small>保留座位，每手自动弃牌，正常扣盲注</small></span><ChevronRight/>
               </button>
@@ -229,7 +232,7 @@ onMounted(()=>{
                 <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo" :score="p.score"/><b class="clip-name">{{p.name}}</b>
                 <small>{{p.hands}} 场</small><strong class="push" :class="p.score>0?'plus':''">{{signed(p.score)}}</strong>
               </div>
-              <p class="hint">按已结算的净积分排序，补充筹码不计入排名。</p>
+              <p class="hint">总得分包含牌局净输赢和打赏收支，补充筹码不计入排名。</p>
             </template>
             <template v-else-if="panel==='history'">
               <div class="blank" v-if="!rounds.length"><History/>还没有完成的牌局</div>

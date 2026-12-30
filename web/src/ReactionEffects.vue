@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onUnmounted, shallowRef, watch } from 'vue'
-import { motion, reaction, type Gift } from './game'
+import { fmt, motion, reaction, stickers, type Gift, type Sticker } from './game'
 import GiftIcon from './GiftIcon.vue'
+import StickerIcon from './StickerIcon.vue'
 
 interface Throw {
-  id:number; item:Gift; still:boolean; style:Record<string,string>
+  id:number; target:number; item:Gift|Sticker; amount?:number; still:boolean; style:Record<string,string>
 }
+const isSticker = (item:Gift|Sticker):item is Sticker=>item in stickers
 const props = defineProps<{root?:HTMLElement}>()
 const throws = shallowRef<Throw[]>([])
 const timers = new Set<number>()
@@ -16,20 +18,25 @@ watch(reaction, event=>{
   if(!event || document.hidden) return
   const start = portrait(event.sender), end = portrait(event.target)
   if(!start || !end) return
-  const x = end.left+end.width/2, y = end.top+end.height/2
+  const sticker = isSticker(event.item)
+  const size = sticker ? Math.min(112,Math.max(66,end.width*1.45)) : Math.max(40,end.width*.9)
+  const center = end.left+end.width/2
+  const x = sticker ? Math.max(size/2+3,Math.min(innerWidth-size/2-3,center)) : center
+  const y = end.top+end.height/2
   const dx = start.left+start.width/2-x, dy = start.top+start.height/2-y
   const height = Math.min(158, Math.hypot(dx,dy)*.32+40, y+dy*.5-34)
   const id = nextId++
   const style = {
-    left:x+'px',top:y+'px','--size':Math.max(40,end.width*.9)+'px',
+    left:x+'px',top:y+'px','--size':size+'px',
     '--dx':dx+'px','--dy':dy+'px','--mx':dx*.5+Math.sign(dy)*Math.min(64,Math.abs(dy)*.18)+'px',
-    '--my':dy*.5-height+'px','--spin':(dx<0?1:-1)*390+'deg'
+    '--my':dy*.5-height+'px','--spin':(dx<0?1:-1)*(event.item==='tip'?28:390)+'deg'
   }
-  throws.value = [...throws.value,{id,style,item:event.item,still:!motion.value}]
+  if(sticker || event.item==='tip') throws.value = throws.value.filter(f=>f.target!==event.target || !isSticker(f.item))
+  throws.value = [...throws.value,{id,style,item:event.item,target:event.target,amount:event.amount,still:!motion.value}]
   const timer = window.setTimeout(()=>{
     throws.value = throws.value.filter(f=>f.id!==id)
     timers.delete(timer)
-  },motion.value ? 2300 : 950)
+  },sticker ? 2600 : motion.value || event.item==='tip' ? 2300 : 950)
   timers.add(timer)
 },{flush:'sync'})
 onUnmounted(()=>timers.forEach(t=>clearTimeout(t)))
@@ -37,24 +44,39 @@ onUnmounted(()=>timers.forEach(t=>clearTimeout(t)))
 <template>
   <div class="reactions" aria-hidden="true">
     <div v-for="gift in throws" :key="gift.id" class="impact" :class="[gift.item,{still:gift.still||!motion}]" :style="gift.style">
-      <div class="projectile"><GiftIcon :item="gift.item"/></div>
-      <div class="burst">
-        <div class="wave"/>
-        <svg v-if="gift.item!=='flower'" class="splat" viewBox="0 0 100 100">
-          <path fill="currentColor" d="M37 31Q38 38 25 29C6 15 3 36 18 36Q36 40 20 48C9 53 11 64 26 59Q34 56 29 71C22 87 35 91 39 72Q49 62 57 77C63 89 76 81 68 69Q63 55 82 61C92 65 97 50 80 50Q64 48 83 34C93 22 78 20 69 32Q59 40 61 21C63 4 49 10 50 20Q49 33 40 21C30 9 21 23 37 31"/>
-          <circle cx="49" cy="47" r="19" fill="var(--core)"/>
-          <path d="M36 44Q39 35 48 35" fill="none" stroke="#ffffe2a6" stroke-width="4" stroke-linecap="round"/>
-        </svg>
-        <i v-for="n in 18" :key="n" class="fragment" :style="{'--angle':`${n*137.5}deg`,'--reach':`${.74+(n%7)*.16}em`,'--speed':`${.56+(n%5)*.08}s`}">
-          <b/>
-        </i>
-      </div>
+      <StickerIcon v-if="isSticker(gift.item)" :item="gift.item"/>
+      <template v-else>
+        <div class="projectile"><GiftIcon :item="gift.item"/></div>
+        <strong v-if="gift.amount" class="tip-value">+{{fmt(gift.amount)}}</strong>
+        <div class="burst">
+          <div class="wave"/>
+          <svg v-if="gift.item==='egg'||gift.item==='tomato'" class="splat" viewBox="0 0 100 100">
+            <path fill="currentColor" d="M37 31Q38 38 25 29C6 15 3 36 18 36Q36 40 20 48C9 53 11 64 26 59Q34 56 29 71C22 87 35 91 39 72Q49 62 57 77C63 89 76 81 68 69Q63 55 82 61C92 65 97 50 80 50Q64 48 83 34C93 22 78 20 69 32Q59 40 61 21C63 4 49 10 50 20Q49 33 40 21C30 9 21 23 37 31"/>
+            <circle cx="49" cy="47" r="19" fill="var(--core)"/>
+            <path d="M36 44Q39 35 48 35" fill="none" stroke="#ffffe2a6" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+          <i v-for="n in 18" :key="n" class="fragment" :style="{'--angle':`${n*137.5}deg`,'--reach':`${.74+(n%7)*.16}em`,'--speed':`${.56+(n%5)*.08}s`}">
+            <b/>
+          </i>
+        </div>
+      </template>
     </div>
   </div>
 </template>
 <style scoped>
 .reactions{position:fixed;inset:0;z-index:8;pointer-events:none;overflow:hidden}
 .impact{position:absolute;font-size:var(--size);width:0;height:0;--flight:.59s;--tone:#ff6192;--core:#ffcfdf;--light:#fff0b8}
+.impact .sticker{position:absolute;width:var(--size);transform:translate(-50%,-64%);font-size:calc(var(--size)*.245)}
+.tip{--tone:#ff9922;--light:#fff4ac;font-size:max(68px,var(--size))}
+.tip-value{position:absolute;left:0;top:0;transform:translate(-50%,-120%);color:#fff2a9;z-index:1;
+  font-size:clamp(17px,2vw,28px);line-height:1.1;text-shadow:0 2px 3px #781718;background:#c0252f;
+  border:2px solid #ffd16a;border-radius:20px;padding:3px 8px;white-space:nowrap}
+.tip:not(.still) .tip-value{animation:tip-rise 1.65s var(--flight) both}
+@keyframes tip-rise{0%{scale:.6;opacity:0}18%,80%{scale:1;opacity:1}100%{translate:0 -20px;opacity:0}}
+.tip .burst .fragment b{left:37%;top:37%;width:26%;height:26%;border:2px solid #fff1a2;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#fff7a4,#ffc124 48%,#e37702 72%);box-shadow:inset 0 0 0 2px #ed9507,0 2px 0 #a44004,0 0 6px #ffe56e;
+  animation-name:coins;animation-duration:calc(var(--speed) + .48s)}
+@keyframes coins{from{transform:scale(.3)}60%{opacity:1}to{transform:translateY(calc(-1.6 * var(--reach))) rotateY(520deg);opacity:0}}
 .tomato,.egg{font-size:calc(var(--size) * 1.35)}
 .tomato{--tone:#ef3128;--core:#ff592f;--light:#ffb138}
 .egg{--tone:#fff6da;--core:#ffbe17;--light:#ffdda4}

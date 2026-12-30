@@ -1,16 +1,43 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bot, Pencil, SmilePlus, X } from 'lucide-vue-next'
 import Avatar from './Avatar.vue'
 import GiftIcon from './GiftIcon.vue'
-import { cooldown, fmt, mine, send, signed, table, type Gift, type Seat } from './game'
+import StickerIcon from './StickerIcon.vue'
+import { cooldown, fmt, mine, now, reaction, send, signed, status, stickers, table, type Gift, type Sticker, type Seat } from './game'
 
-const props = defineProps<{player:Seat}>()
+const props = defineProps<{player:Seat;quick:boolean}>()
 const emit = defineEmits<{close:[], open:[key:string]}>()
 const items = {flower:'鲜花',tomato:'番茄',egg:'鸡蛋'} as const
-const choosing = ref(false)
+const choosing = ref(props.quick)
+const self = computed(()=>props.player.id===table.value?.me.id)
+const tip = computed(()=>table.value?.tip?.target===props.player.id ? table.value.tip : null)
+const limit = computed(()=>table.value?.tipLimit ?? 0)
+const amount = ref<number|string>(1000)
+const valid = computed(()=>typeof amount.value==='number' && Number.isSafeInteger(amount.value)
+  && amount.value>0 && amount.value<=limit.value)
+const canTip = computed(()=>!self.value && !!mine.value && props.player.canReceiveTip)
+let requested = false
+function startTip(){
+  requested=true
+  amount.value = limit.value>=1000 ? 1000 : ''
+  send('tipStart',{target:props.player.id})
+}
+function cancelTip(){
+  if(requested && status.value==='online') send('tipCancel',{target:props.player.id})
+  requested=false
+}
+function confirmTip(){
+  if(!tip.value || !valid.value || cooldown.value) return
+  send('reaction',{item:'tip',target:props.player.id,amount:amount.value,token:tip.value.token})
+}
+watch(reaction,event=>{
+  if(event?.item==='tip' && event.sender===mine.value?.id){
+    requested=false
+    emit('close')
+  }
+})
 const panel = ref<HTMLElement>()
-const above = ref(false)
 const unavailable = computed(()=>!mine.value ? '入座后互动'
   :props.player.offline ? '已离线' : props.player.away ? '暂离中'
   :mine.value.active && !props.player.active ? '等待入局' : '')
@@ -27,17 +54,17 @@ function position(){
   const clamped = Math.max(bounds.top+6,Math.min(top,bounds.bottom-el.offsetHeight-6))
   el.style.left = left+'px'
   el.style.top = clamped+'px'
-  above.value = clamped + el.offsetHeight + 92 > bounds.bottom
 }
 function outside(e:PointerEvent){
-  if(!(e.target as Element).closest('.player,.player-card')) emit('close')
+  if(!(e.target as Element).closest('.player,.player-card,.self-stickers')) emit('close')
 }
 function escape(e:KeyboardEvent){
   if(e.key!=='Escape') return
-  if(choosing.value) choosing.value=false
+  if(tip.value) cancelTip()
+  else if(choosing.value && !props.quick) choosing.value=false
   else emit('close')
 }
-function give(item:Gift){
+function give(item:Gift|Sticker){
   if(cooldown.value || unavailable.value) return
   send('reaction',{target:props.player.id,item})
   emit('close')
@@ -51,6 +78,7 @@ onMounted(()=>{
   document.addEventListener('keydown',escape)
 })
 onUnmounted(()=>{
+  cancelTip()
   observer.disconnect()
   window.removeEventListener('resize',position)
   document.removeEventListener('pointerdown',outside)
@@ -58,36 +86,61 @@ onUnmounted(()=>{
 })
 </script>
 <template>
-  <section ref="panel" class="player-card" role="dialog" aria-label="玩家简介">
-    <div class="identity">
+  <section ref="panel" class="player-card" role="dialog" :aria-label="quick?'发送表情包':'玩家简介'">
+    <div class="identity" v-if="!quick">
       <Avatar :avatar="player.avatar" :photo="player.photo" :score="player.score"/>
       <strong dir="auto">{{player.name}}</strong>
       <button @click="emit('close')" aria-label="关闭简介"><X :size="18"/></button>
     </div>
-    <div class="metrics">
-      <span>总场数<b>{{fmt(player.hands)}}</b></span>
-      <span>总得分<b>{{signed(player.score)}}</b></span>
-      <span title="翻出公牌并结算后计一场。每场投入除以净得分，再取平均；零分按 0% 计">平均对局回报率<b>{{player.rate.toFixed(2)}}%</b></span>
-    </div>
-    <div class="profile-actions">
-      <button v-if="player.id===table?.me.id" @click="emit('open','profile')"><Pencil :size="16"/>个人资料</button>
-      <template v-else>
+    <form v-if="tip && table" class="tip-form" @submit.prevent="confirmTip">
+      <div class="tip-head"><GiftIcon item="tip"/><strong>打赏红包</strong>
+        <small>剩余 {{Math.max(0,Math.ceil(tip.expires-now))}}s</small></div>
+      <div class="amount">
+        <button type="button" :disabled="limit<1000" :class="{picked:amount===1000}" @click="amount=1000">1,000 分</button>
+        <input type="number" inputmode="numeric" aria-label="自定义打赏分数" placeholder="自定义分数"
+          min="1" :max="limit" step="1" v-model.number="amount"/>
+      </div>
+      <p>总得分 {{signed(table.me.score)}} · 最多可打赏 {{fmt(limit)}} 分</p>
+      <p v-if="valid && mine && Number(amount)>mine.stack" class="warn">发送后剩余筹码 {{fmt(mine.stack-Number(amount))}}，本手另行结算。</p>
+      <div class="profile-actions">
+        <button type="button" @click="cancelTip">取消</button>
+        <button type="submit" class="confirm-tip" :disabled="!valid || !!cooldown">发送红包</button>
+      </div>
+    </form>
+    <template v-else-if="!quick">
+      <div class="metrics">
+        <span>总场数<b>{{fmt(player.hands)}}</b></span>
+        <span>总得分<b>{{signed(player.score)}}</b></span>
+        <span title="翻出公牌并结算后计一场。每场投入除以净得分，再取平均；零分按 0% 计">平均对局回报率<b>{{player.rate.toFixed(2)}}%</b></span>
+      </div>
+      <div class="profile-actions">
+        <button v-if="self" @click="emit('open','profile')"><Pencil :size="16"/>个人资料</button>
         <button v-if="player.bot" @click="emit('open','bots')"><Bot :size="16"/>管理陪练</button>
         <button class="send-gift" aria-label="表情" :aria-expanded="choosing"
-          :disabled="!!unavailable||!!cooldown" @click="choosing=!choosing">
-          <SmilePlus :size="17"/>{{unavailable || (cooldown?`冷却 ${cooldown}s`:'表情')}}
+          :disabled="(!!unavailable && !canTip) || !!cooldown" @click="choosing=!choosing">
+          <SmilePlus :size="17"/>{{cooldown?`冷却 ${cooldown}s`:canTip?'表情':unavailable||'表情'}}
+        </button>
+      </div>
+    </template>
+    <div class="gift-tray" v-if="choosing && !tip" role="group" aria-label="选择表情">
+      <template v-if="self">
+        <button v-for="(label,item) in stickers" :key="item" :aria-label="label" :disabled="!!cooldown" @click="give(item)">
+          <StickerIcon :item="item"/>
         </button>
       </template>
-    </div>
-    <div class="gift-tray" :class="{above}" v-if="choosing && !unavailable" role="group" aria-label="选择表情">
-      <button v-for="(label,item) in items" :key="item" :disabled="!!cooldown" @click="give(item)">
-        <GiftIcon :item="item"/>{{label}}
-      </button>
+      <template v-else>
+        <button v-for="(label,item) in items" :key="item" :disabled="!!cooldown || !!unavailable" @click="give(item)">
+          <GiftIcon :item="item"/>{{label}}
+        </button>
+        <button v-if="canTip" class="tip-button" aria-label="打赏" :disabled="!!cooldown || table?.tipBusy || !limit" @click="startTip">
+          <GiftIcon item="tip"/>{{table?.tipBusy?'打赏中':!limit?'额度为 0':'打赏'}}
+        </button>
+      </template>
     </div>
   </section>
 </template>
 <style scoped>
-.player-card,.gift-tray{border:1px solid #85b8ce59;background:linear-gradient(140deg,#193952fc,#091b31fa 85%);
+.player-card{border:1px solid #85b8ce59;background:linear-gradient(140deg,#193952fc,#091b31fa 85%);
   border-radius:19px;box-shadow:0 12px 38px #020e2366,inset 0 1px #f4ffff12;animation:appear .17s ease-out}
 .player-card{position:fixed;z-index:6;width:min(316px,94vw);padding:16px;user-select:text}
 .identity,.profile-actions,.gift-tray{display:flex;align-items:center;gap:10px}
@@ -100,9 +153,21 @@ onUnmounted(()=>{
 .metrics b{display:block;color:#ffe09b;margin-top:3px;font-size:16px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .profile-actions button{font-weight:600;font-size:14px;min-height:39px;border-radius:11px;flex:1;background:#93c5ff17}
 .profile-actions .send-gift{color:#33220e;background:linear-gradient(#ffe4a6,#ffc565)}
-.gift-tray{position:absolute;right:0;top:calc(100% + 7px);padding:6px;gap:4px}
-.gift-tray.above{top:auto;bottom:calc(100% + 7px)}
-.gift-tray button{flex-direction:column;font-size:12px;gap:2px;width:66px;height:66px;border-radius:13px}
+.gift-tray{gap:6px;justify-content:center}
+.profile-actions+.gift-tray{margin-top:12px}
+.gift-tray button{flex-direction:column;font-size:13px;gap:2px;width:66px;height:66px;border-radius:13px}
+.gift-tray .sticker{width:90%;font-size:15px}
+.tip-button,.tip-head{color:var(--gold)}
+.tip-form{margin-top:12px;border-top:1px solid #a3daff21}
+.tip-head,.amount{display:flex;align-items:center;gap:8px;margin:12px 0}
+.tip-head small{margin-left:auto;color:var(--muted)}
+.amount button,.amount input{border:1px solid #7198ad;background:#06172a;border-radius:10px;padding:9px 12px}
+.amount button.picked{color:#ffe7af;border-color:var(--gold);background:#594026}
+.amount input{flex:1;min-width:0}
+.tip-form p{font-size:13px;color:#c5dbee}
+.tip-form .warn{color:#ffbf88}
+.tip-form .profile-actions{margin-top:14px}
+.profile-actions .confirm-tip{background:linear-gradient(#ff6146,#c0272c);color:#fff4ce}
 .gift-tray button:hover,.gift-tray button:focus-visible{background:#a3daff21;color:var(--gold)}
 .gift-tray button:hover svg{transform:rotate(-12deg) scale(1.12);transition:transform .18s}
 </style>

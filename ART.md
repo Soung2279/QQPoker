@@ -1,6 +1,24 @@
 # QQPoker 美术记录
 
-以下两张图使用内置 `image_gen` 生成，文件保存在项目内。头像按 3 × 3 方格在 CSS 中裁切显示。扑克、筹码、牌桌、标志为项目内的 SVG 和样式代码。
+## 网页资源
+
+预制资源位于 [web/public](web/public/)，前端构建时复制到 `web/dist/`。夜湖和动物头像使用 `image_gen` 预先生成，下方记录了原图和提示词。替换插画时请同步更新网页加载的 WebP 文件并重新构建。
+
+| 用途 | 网页加载文件 | 原图 |
+| --- | --- | --- |
+| 夜湖背景 | [lake.webp](web/public/lake.webp) | [lake.png](web/public/lake.png) |
+| 九个默认头像，CSS 按 3 × 3 裁切 | [avatars.webp](web/public/avatars.webp) | [avatars.png](web/public/avatars.png) |
+| 站点标志和标签页图标 | [mark.svg](web/public/mark.svg) | SVG 源文件 |
+| 牌桌颗粒纹理 | [grain.svg](web/public/grain.svg) | SVG 源文件 |
+| 自用表情包，CSS 按 2 × 2 裁切 | [stickers.webp](web/public/stickers.webp) | 透明图集，文字由 [StickerIcon.vue](web/src/StickerIcon.vue) 叠加 |
+
+QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使用默认头像。牌桌主体、筹码、行动高亮、积分头像框和连胜火焰由 CSS 绘制。扑克牌、投掷表情和打赏红包使用组件内的 SVG。红包金币由 [ReactionEffects.vue](web/src/ReactionEffects.vue) 使用 CSS 绘制，获胜金币和烟花由 [VictoryFx.vue](web/src/VictoryFx.vue) 使用 Canvas 绘制。
+
+## [柴犬表情包](web/public/stickers.webp)
+
+内置 `image_gen` 生成透明图集，按从左到右、从上到下的顺序对应「求打赏」「来梭哈」「放过我」「这能输」。以下为生成提示词。
+
+Use case: stylized-concept. Asset type: ONE square 2 by 2 sprite atlas with genuine transparent background for a cute Chinese poker chat sticker set. Four perfectly equal square cells, no divider, each complete separate sticker centered inside its own quadrant, aligned centers 25%/75% across/down. Each fits 88% of its own cell with transparent padding all around, never touching another quadrant. Clean white die-cut sticker outline around every silhouette. Rich warm orange and cream anthropomorphic Shiba Inu mascot with short teal bandanna, same original design across the sheet. Oversized chibi head closeups, tiny paws, bold expressive faces, glossy dark eyes, thick chocolate outlines, high-end cartoon vector cel shading, readable at tiny scale. Top left: huge sparkly pleading wet eyes holding out a little round empty bowl with both paws begging for a tip. Top right: cheeky confident triumphant grin pushing forward colorful red and gold stacks of poker chips, sparks. Bottom left: eyes squeezed shut in panic, big tears, palms together praying for mercy, sweat drops. Bottom right: stunned, bulging white eyes tiny pupils, jaw dropped in appalled disbelief, blue shock lines. No words or letters or numbers anywhere, captions added separately by game. No background or shadows outside the individual stickers. No logos or watermark.
 
 ## [夜湖背景](web/public/lake.png)
 

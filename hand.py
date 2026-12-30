@@ -16,6 +16,10 @@ LABELS = dict(zip(pk.Label, ("高牌", "一对", "两对", "三条", "顺子", "
 STREETS = ("翻牌前", "翻牌", "转牌", "河牌")
 
 
+def hand_limit(balance):
+    return min(max(0, balance), HAND_CAP)
+
+
 def investments(state):
     """Count matched chips, including the last aggressor's matched bet on a fold."""
     totals = [0] * len(state.stacks)
@@ -49,7 +53,7 @@ class Hand:
         i = players.index(dealer) + 1
         self.players = players[i:] + players[:i]
         # Only the chips brought into this hand participate in bets and side pots.
-        self.state = GAME([min(p.stack, HAND_CAP) for p in self.players], len(players))
+        self.state = GAME([hand_limit(p.stack) for p in self.players], len(players))
         self.cards = {p.id: [] for p in players}
         self.folded = set()
         self.actions = {}
@@ -175,10 +179,11 @@ class Hand:
         cards = self.cards[pid] if pid == viewer else result.get("cards", [])
         if not cards and pid not in self.folded and not self.summary:
             cards = ["?", "?"]
-        # After settlement player.stack already includes the payoff and any refill.
+        # Freeze the denominator before blinds. After settlement preview the next hand.
+        limit = hand_limit(player.stack) if self.summary else s.starting_stacks[i]
         balance = player.stack if self.summary else player.stack + s.payoffs[i]
-        available = min(balance, HAND_CAP) if self.summary else s.stacks[i]
-        return dict(cards=cards, stack=balance, available=available, bet=s.bets[i], action=self.actions.get(pid, ""),
+        return dict(cards=cards, stack=balance, handLimit=limit, available=limit if self.summary else s.stacks[i],
+                    bet=s.bets[i], action=self.actions.get(pid, ""),
                     folded=pid in self.folded, dealer=self.dealer == player,
                     delta=result.get("delta"), rank=result.get("rank", ""),
                     best=self.best.get(pid, []),

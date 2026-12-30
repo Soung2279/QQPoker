@@ -1,17 +1,21 @@
 """A single in-process table. Mutations are synchronous on the ASGI event loop."""
 
 import random
+import secrets
 import time
 from collections import deque
 
 from astrbot_plugin_qqpoker.records import highlights
-from hand import BLINDS, HAND_CAP, Hand
-from store import NAMES, REFILL, Player
+from hand import BLINDS, HAND_CAP, Hand, hand_limit
+from store import NAMES, REFILL, Player, refill_day
 
 SEATS = 10
 TURN_SECONDS = 25
 RECONNECT_GRACE = 12
 REACTION_SECONDS = 1
+STICKERS = ("beg", "allin", "mercy", "shock")
+TIP_SELECTION_SECONDS = 30
+TIP_ANIMATION_SECONDS = 2.3
 
 
 class Table:
@@ -37,6 +41,10 @@ class Table:
         self.event_no = 0
         self.next_bot = -1
         self.reaction_until = {}
+        self.day = refill_day(time.time())
+        self.tip_pair = None
+        self.tip_token = None
+        self.tip_until = 0
 
     def notice(self, text, kind="info"):
         self.event_no += 1
@@ -47,7 +55,7 @@ class Table:
 
     def ready(self):
         return [p for p in self.people() if (p.bot or p.id in self.online or p.id in self.reserved)
-                and p.stack and p.id not in self.leaving]
+                and p.stack > 0 and p.id not in self.leaving]
 
     def can_start(self, ready):
         return len(ready) >= 2 and any(p.id in self.online and p.id not in self.away for p in ready)
@@ -55,11 +63,19 @@ class Table:
     def watching(self, p):
         return p in self.queue or bool(self.hand and p not in self.hand.players)
 
-    def can_refill(self, p):
-        if p.stack or p in self.queue or p.id in self.away:
+    def broke(self, p):
+        if p.stack > 0 or p not in self.seats or p.id in self.away:
             return False
         h = self.hand
-        return not h or bool(h.summary) or (p not in h.players and p.id in self.reserved)
+        return not h or bool(h.summary) or p not in h.players
+
+    def refills_left(self, p):
+        if self.broke(p):
+            return self.store.refills_left(p, refill_day(time.time()))
+        return None
+
+    def can_refill(self, p):
+        return bool(self.refills_left(p))
 
     def check_access(self, p, kind):
         if self.online.get(p.id) is not p:
@@ -67,7 +83,7 @@ class Table:
         if self.watching(p):
             if kind == "join" and p not in self.seats and p not in self.queue:
                 return
-            if kind == "refill" and self.can_refill(p):
+            if kind in ("refill", "sticker") and self.broke(p):
                 return
             if kind == "leave" and not self.hand:
                 return
@@ -112,6 +128,7 @@ class Table:
                 self.leave(bot)
 
     def leave(self, p):
+        self.cancel_tip(p)
         if p in self.queue:
             self.queue.remove(p)
         if p not in self.seats:
@@ -131,6 +148,7 @@ class Table:
                 self.assign(self.queue.pop(0))
 
     def connect(self, p):
+        self.cancel_tip(p)
         # Reuse the live Player so that a reconnect does not replace a hand reference.
         existing = next((v for v in self.people() + self.queue if v.id == p.id), None)
         if existing and p.qq:
@@ -145,6 +163,7 @@ class Table:
         return p
 
     def disconnect(self, p):
+        self.cancel_tip(p)
         self.online.pop(p.id, None)
         if p in self.queue:
             self.queue.remove(p)
@@ -217,7 +236,7 @@ class Table:
         self.paused_since = None
         for p in self.people():
             if (p.id in self.leaving or self.missed.get(p.id, 0) >= 2
-                    or (self.managed(p) and not p.stack)):
+                    or (self.managed(p) and p.stack <= 0)):
                 self.leave(p)
             elif p.bot and not p.stack:
                 p.stack = REFILL
@@ -227,9 +246,16 @@ class Table:
 
     def tick(self):
         now, changed = time.time(), False
+        day = refill_day(now)
+        if day != self.day:
+            self.day = day
+            changed = any(self.broke(p) for p in self.online.values())
+        if self.tip_until and time.monotonic() >= self.tip_until:
+            self.clear_tip()
+            changed = True
         for p in self.people():
             if (p.id in self.offline and now - self.offline[p.id] > RECONNECT_GRACE
-                    and (p.id not in self.reserved or not p.stack)
+                    and (p.id not in self.reserved or p.stack <= 0)
                     and (not self.hand or p not in self.hand.players)):
                 self.leave(p)
                 changed = True
@@ -253,23 +279,76 @@ class Table:
             changed = True
         return changed
 
-    def react(self, p, data):
-        self.check_access(p, "reaction")
-        target, item = data.get("target"), data.get("item")
-        if (p not in self.seats
-                or type(target) is not int or target == p.id
-                or not any(v.id == target and not self.watching(v) and not self.managed(v)
-                           for v in self.people())):
-            raise ValueError("请向其他在座玩家发送表情")
-        if item not in ("flower", "tomato", "egg"):
-            raise ValueError("未知表情")
-        now = time.monotonic()
+    def clear_tip(self):
+        self.tip_pair = self.tip_token = None
+        self.tip_until = 0
+
+    def cancel_tip(self, p):
+        if self.tip_pair and p.id in self.tip_pair:
+            self.clear_tip()
+
+    def can_receive_tip(self, player):
+        return (not player.bot and not self.managed(player) and player.id not in self.leaving
+                and (not self.watching(player) or self.broke(player)))
+
+    def tip_target(self, p, target):
+        recipient = self.online.get(target) if type(target) is int else None
+        if (not recipient or p not in self.seats or recipient not in self.seats
+                or target == p.id or not self.can_receive_tip(recipient)):
+            raise ValueError("请向其他在线在座玩家打赏")
+        return recipient
+
+    def check_cooldown(self, p, now):
         if self.reaction_until.get(p.id, 0) > now:
             raise ValueError("表情冷却中，请稍后再试")
+
+    def begin_tip(self, p, target):
+        now = time.monotonic()
+        self.check_cooldown(p, now)
+        if self.tip_until > now:
+            raise ValueError("本桌已有打赏进行中")
+        self.tip_target(p, target)
+        if not p.tip_limit:
+            raise ValueError("当前可打赏额度为 0")
+        self.tip_pair = (p.id, target)
+        self.tip_token = secrets.token_urlsafe(16)
+        self.tip_until = now + TIP_SELECTION_SECONDS
+
+    def react(self, p, data):
+        target, item = data.get("target"), data.get("item")
+        sticker = item in STICKERS
+        self.check_access(p, "sticker" if sticker else "reaction")
+        if p not in self.seats or type(target) is not int:
+            raise ValueError("请选择在座玩家")
+        if sticker:
+            if target != p.id:
+                raise ValueError("只能在自己的头像上发表情")
+        elif item == "tip":
+            recipient = self.tip_target(p, target)
+        elif item in ("flower", "tomato", "egg"):
+            if target == p.id or not any(v.id == target and not self.watching(v) and not self.managed(v)
+                                         for v in self.people()):
+                raise ValueError("请向其他在座玩家发送表情")
+        else:
+            raise ValueError("未知表情")
+        now = time.monotonic()
+        self.check_cooldown(p, now)
+        event = dict(type="reaction", sender=p.id, target=target, item=item)
+        if item == "tip":
+            if (self.tip_pair != (p.id, target) or self.tip_until <= now
+                    or self.tip_token != data.get("token")):
+                raise ValueError("打赏已结束，请重新选择")
+            amount = data.get("amount")
+            self.store.tip(p, recipient, amount)
+            self.tip_pair = self.tip_token = None
+            self.tip_until = time.monotonic() + TIP_ANIMATION_SECONDS
+            event["amount"] = amount
+            self.notice(f"{p.name} 向 {recipient.name} 打赏了 {amount:,} 分", "tip")
+            self.schedule()
         self.reaction_until = {k: v for k, v in self.reaction_until.items() if v > now}
         self.reaction_until[p.id] = now + REACTION_SECONDS
-        return dict(type="reaction", sender=p.id, target=target, item=item,
-                    readyAt=time.time() + REACTION_SECONDS)
+        event["readyAt"] = time.time() + REACTION_SECONDS
+        return event
 
     def command(self, p, data):
         kind = data.get("type")
@@ -280,6 +359,11 @@ class Table:
                     h.version != data.get("version") or time.time() >= self.deadline):
                 raise ValueError("行动已更新，请以当前牌桌为准")
             self.act(data.get("move"), data.get("amount"))
+        elif kind == "tipStart":
+            self.begin_tip(p, data.get("target"))
+        elif kind == "tipCancel":
+            if self.tip_pair == (p.id, data.get("target")):
+                self.clear_tip()
         elif kind == "addBot":
             if p not in self.seats or None not in self.seats or self.queue:
                 raise ValueError("没有可用的陪练座位")
@@ -304,8 +388,9 @@ class Table:
                 raise ValueError("请输入 1 至 10 字的昵称并选择头像")
             self.store.edit(p, name.strip(), avatar)
         elif kind == "away":
-            if p.id not in self.reserved or p.id in self.leaving or not p.stack:
+            if p.id not in self.reserved or p.id in self.leaving or p.stack <= 0:
                 raise ValueError("参战后才可暂离托管")
+            self.cancel_tip(p)
             self.away.add(p.id)
             self.missed.pop(p.id, None)
             self.notice(f"{p.name} 已暂离，托管弃牌")
@@ -321,9 +406,13 @@ class Table:
             self.missed[p.id] = 0
             self.join(p)
         elif kind == "refill":
-            if not self.can_refill(p):
+            if not self.broke(p):
                 raise ValueError("仅在筹码用尽并结算后可以补充")
+            if data.get("balance", p.stack) != p.stack:
+                raise ValueError("筹码余额已更新")
             self.store.refill(p)
+            if self.watching(p) and not self.broke(p):
+                self.cancel_tip(p)
             self.join(p)
         else:
             raise ValueError("未知操作")
@@ -338,17 +427,26 @@ class Table:
                 continue
             active = bool(h and v in h.players)
             seat = dict(**v.profile(), active=active, offline=not v.bot and v.id not in self.online,
-                        available=min(v.stack, HAND_CAP), streak=self.streaks.get(v.id, 0),
+                        canReceiveTip=self.can_receive_tip(v),
+                        streak=self.streaks.get(v.id, 0),
                         away=v.id in self.away, leaving=v.id in self.leaving)
             if active:
                 seat.update(h.seat_view(v, p.id))
+            else:
+                seat["available"] = seat["handLimit"] = hand_limit(v.stack)
             seats.append(seat)
         remaining = self.reaction_until.get(p.id, 0) - time.monotonic()
         watching = self.watching(p)
+        left = self.refills_left(p)
+        tip = None
+        if self.tip_pair and self.tip_pair[0] == p.id:
+            tip = dict(target=self.tip_pair[1], token=self.tip_token,
+                       expires=time.time() + self.tip_until - time.monotonic())
         return dict(type="table", me=p.profile(), seats=seats, hand=self.number, blinds=BLINDS,
                     handCap=HAND_CAP, refillAmount=REFILL, turnSeconds=TURN_SECONDS,
                     watchOnly=watching, paused=self.paused_since is not None,
-                    canRefill=self.can_refill(p),
+                    canRefill=bool(left), refillsLeft=left,
+                    tip=tip, tipBusy=self.tip_until > time.monotonic(), tipLimit=p.tip_limit,
                     reactionReadyAt=time.time() + remaining if remaining > 0 else 0,
                     phase=("result" if h.summary else "play") if h else "starting" if self.deadline else "idle",
                     queue=self.queue.index(p)+1 if p in self.queue else 0,

@@ -25,9 +25,14 @@
   border:1px solid #5c7893;border-radius:99px;box-shadow:0 5px 13px #03142770,inset 0 0 0 2px #071528;
   height:var(--face);min-width:calc(2.32 * var(--face));justify-content:flex-start}
 .hero .player{border:2px solid #e4bc74;background:linear-gradient(135deg,#1c3950,#102538);min-width:calc(var(--face)*2.45)}
+.self-stickers{position:absolute;right:calc(1.01 * var(--face));top:calc(.25 * var(--face));width:clamp(30px, .46 * var(--face), 40px);
+  aspect-ratio:1;border-radius:50%;border:1.5px solid #ffdb91;color:var(--gold);background:#112940;box-shadow:0 2px 5px #00162b99}
+.self-stickers svg{width:67%;height:67%}
+.self-stickers[aria-expanded=true]{background:#ffda89;color:#162537}
 .avatar{display:inline-block;width:38px;aspect-ratio:1;flex:none;border-radius:50%;background:#245572 url(/avatars.webp) 0 0/300% 300% no-repeat}
 .portrait{position:relative;flex:none;display:grid;place-items:center;width:calc(1.08 * var(--face));height:calc(1.08 * var(--face));margin-left:-4px;
-  box-shadow:0 0 0 2px #08182b,0 2px 8px #02112177;border-radius:50%;background:#6d869d}
+  box-shadow:0 0 0 2px #08182b,0 2px 8px #02112177;border-radius:50%;background:#6d869d;
+  transform-origin:70% 50%;transition:transform .2s ease-out,box-shadow .2s ease-out}
 .portrait .avatar{width:calc(100% - 6px);box-shadow:0 0 0 1px #10233b}
 .hero .portrait{background:linear-gradient(120deg,#ffe6a2,#d99946 65%,#ffe197)}
 .bot,.dealer,.timer{position:absolute;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:750;
@@ -35,12 +40,9 @@
 .bot{left:-4px;bottom:-1px}
 .dealer{left:-7px;top:-3px;background:#fffaf0;color:#102339;border:2px solid #10233b;box-shadow:0 0 0 1px #fff2cc}
 .timer{right:-9px;top:-9px;background:#83ffe9;color:#031725;width:auto;border-radius:20px;border-color:#19354f;padding:0 6px}
-/* Share the button's grid cell so the cutout follows every seat layout. */
-.acting{z-index:6}
-.acting .player,.acting:before{grid-area:1/1}
-.acting:before{content:"";place-self:stretch;margin:-14px;border-radius:999px;pointer-events:none;
-  box-shadow:0 0 0 200vmax rgb(0 0 0 / 20%);z-index:-1}
-.acting .portrait{background:conic-gradient(#5af4d0 var(--clock),#203e54 var(--clock));box-shadow:0 0 0 2px #021e30,0 0 19px #52f8bd90}
+.acting{z-index:3}
+.acting .portrait{transform:scale(1.18);background:conic-gradient(#5af4d0 var(--clock),#203e54 var(--clock));
+  box-shadow:0 0 0 1px #053442,0 0 0 3px #baffed,0 0 12px 4px #46ffd7b3,0 0 28px 6px #27eac766}
 .acting .player{border-color:#67f1ce;box-shadow:0 0 0 2px #176f6b,0 0 24px #72ffcc4a}
 .winner .player{border-color:#ffe49e;box-shadow:0 0 0 2px #d7a654,0 0 26px #ffd45499}
 .faded .player{filter:saturate(.45) brightness(.78)}

@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,7 +13,14 @@ from hand import replay_investments
 
 BUY_IN = 1000
 REFILL = 2000
+DAILY_REFILLS = 3
+TIP_ALLOWANCE = 3000
 NAMES = ("阿柴", "赤狐", "小麦", "大熊", "夜枭", "阿灰", "团子", "阿狸", "栗子")
+
+
+def refill_day(now):
+    """Epoch time at midnight in Beijing. Credits are stored in UTC."""
+    return (int(now) + 8 * 3600) // 86400 * 86400 - 8 * 3600
 
 
 @dataclass
@@ -31,6 +39,10 @@ class Player:
     @property
     def bot(self):
         return self.id < 0
+
+    @property
+    def tip_limit(self):
+        return max(0, self.score + TIP_ALLOWANCE)
 
     def profile(self):
         return dict(id=self.id, name=self.name, avatar=self.avatar, bot=self.bot,
@@ -66,9 +78,17 @@ class Store:
             CREATE TABLE IF NOT EXISTS credits(
                 player INTEGER, amount INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE INDEX IF NOT EXISTS credits_by_player ON credits(player);
+            CREATE TABLE IF NOT EXISTS tips(
+                sender INTEGER NOT NULL, recipient INTEGER NOT NULL CHECK(sender != recipient),
+                amount INTEGER NOT NULL CHECK(amount > 0), created TEXT DEFAULT CURRENT_TIMESTAMP
+            );
         """)
         with self.db as db:
             db.execute("BEGIN")
+            # Existing files enforce stack >= 0. Keep the negative portion separately.
+            if not any(row["name"] == "debt" for row in db.execute("PRAGMA table_info(players)")):
+                db.execute("ALTER TABLE players ADD COLUMN debt INTEGER NOT NULL DEFAULT 0 CHECK(debt >= 0)")
             if not any(row["name"] == "qq" for row in db.execute("PRAGMA table_info(players)")):
                 db.execute("ALTER TABLE players ADD COLUMN qq TEXT")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS by_qq ON players(qq) WHERE qq IS NOT NULL")
@@ -148,6 +168,7 @@ class Store:
 
     def _player(self, row):
         p = Player(**{key: row[key] for key, f in Player.__dataclass_fields__.items() if f.init})
+        p.stack -= row["debt"]
         p.rate_sum = row["rate_sum"]
         if p.qq and self.photos:
             p.photo = self.photos.url(p.qq)
@@ -164,11 +185,52 @@ class Store:
             db.execute("UPDATE players SET name=?,avatar=? WHERE id=?", (name, avatar, player.id))
         player.name, player.avatar = name, avatar
 
+    def refills_left(self, player, day):
+        # Every account's first credit is the initial buy-in, including legacy accounts.
+        used = self.db.execute("""
+            SELECT count(*) FROM credits WHERE player=? AND
+            rowid > (SELECT min(rowid) FROM credits WHERE player=?) AND
+            created >= datetime(?, 'unixepoch') AND created < datetime(?, 'unixepoch')
+        """, (player.id, player.id, day, day + 86400)).fetchone()[0]
+        return max(0, DAILY_REFILLS - used)
+
+    def _adjust(self, player, chips, score):
+        balance = player.stack + chips
+        updated = self.db.execute("""
+            UPDATE players SET stack=?, debt=?, score=score+?
+            WHERE id=? AND stack-debt=? AND score=?""",
+            (max(0, balance), max(0, -balance), score, player.id, player.stack, player.score))
+        if not updated.rowcount:
+            raise ValueError("余额已变化，请重新入桌")
+
     def refill(self, player):
+        if player.stack > 0 or player.bot:
+            raise ValueError("筹码用尽后才能补充")
         with self.db as db:
-            db.execute("UPDATE players SET stack=? WHERE id=? AND stack=0", (REFILL, player.id))
-            db.execute("INSERT INTO credits(player,amount) VALUES(?,?)", (player.id, REFILL))
-        player.stack = REFILL
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            now = int(time.time())
+            if not self.refills_left(player, refill_day(now)):
+                raise ValueError("今日已补充 3 次，可以发送「求打赏」")
+            self._adjust(player, REFILL, 0)
+            db.execute("INSERT INTO credits(player,amount,created) VALUES(?,?,datetime(?,'unixepoch'))",
+                       (player.id, REFILL, now))
+        player.stack += REFILL
+
+    def tip(self, sender, recipient, amount):
+        if sender.bot or recipient.bot or sender.id == recipient.id:
+            raise ValueError("请向另一位玩家打赏")
+        if type(amount) is not int or not 0 < amount <= sender.tip_limit:
+            raise ValueError(f"请输入正整数，当前最多可打赏 {sender.tip_limit} 分")
+        with self.db as db:
+            self._adjust(sender, -amount, -amount)
+            self._adjust(recipient, amount, amount)
+            db.execute("INSERT INTO tips(sender,recipient,amount) VALUES(?,?,?)",
+                       (sender.id, recipient.id, amount))
+        sender.stack -= amount
+        sender.score -= amount
+        recipient.stack += amount
+        recipient.score += amount
 
     def last_hand(self):
         return self.db.execute("SELECT coalesce(max(id),0) FROM hands").fetchone()[0]
@@ -185,9 +247,9 @@ class Store:
                               VALUES(?,?,?,?,?,?)""",
                            (summary["hand"], pid, json.dumps(cards[pid]), delta, stack, seat["invested"]))
                 hands, wins, rate = round_stats(summary, seat)
-                db.execute("""UPDATE players SET stack=?, score=score+?, hands=hands+?,
+                db.execute("""UPDATE players SET stack=?, debt=?, score=score+?, hands=hands+?,
                               wins=wins+?, rate_sum=rate_sum+? WHERE id=?""",
-                           (stack, delta, hands, wins, rate, pid))
+                           (max(0, stack), max(0, -stack), delta, hands, wins, rate, pid))
 
     def history(self, pid):
         rows = self.db.execute("""
@@ -198,6 +260,6 @@ class Store:
 
     def ranking(self):
         rows = self.db.execute("""SELECT * FROM players p
-                               WHERE EXISTS (SELECT 1 FROM results r WHERE r.player=p.id)
+                               WHERE score != 0 OR EXISTS (SELECT 1 FROM results r WHERE r.player=p.id)
                                ORDER BY score DESC, wins DESC,id LIMIT 50""")
         return [self._player(r).profile() for r in rows]

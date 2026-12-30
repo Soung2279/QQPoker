@@ -234,6 +234,8 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                         event = table.react(player, msg)
                         for peer in clients.values():
                             peer.send(event)
+                        if event["item"] == "tip":
+                            broadcast(table)
                     else:
                         table.command(player, msg)
                         broadcast(table)

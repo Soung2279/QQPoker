@@ -45,8 +45,8 @@ class TableTest(unittest.TestCase):
         view = t.view(a)
         self.assertEqual(view["handCap"], 3000)
         self.assertEqual(view["legal"]["max"], 3000)
-        self.assertEqual({s["id"]: s["available"] for s in view["seats"] if s},
-                         {a.id: 3000, b.id: 2990, c.id: 895})
+        self.assertEqual({s["id"]: (s["available"], s["handLimit"]) for s in view["seats"] if s},
+                         {a.id: (3000, 3000), b.id: (2990, 3000), c.id: (895, 900)})
         t.act("raise", 500)
         t.act("call")
         t.act("call")
@@ -57,7 +57,7 @@ class TableTest(unittest.TestCase):
             t.act("raise", 2501)
         t.act("raise", 2500)
         seat = next(s for s in t.view(a)["seats"] if s and s["id"] == b.id)
-        self.assertEqual((seat["stack"], seat["available"]), (800, 0))
+        self.assertEqual((seat["stack"], seat["available"], seat["handLimit"]), (800, 0, 3000))
         t.act("call")
         t.act("call")
         self.assertEqual(sum(p.stack for p in (a, b, c)), 9900)
@@ -70,6 +70,28 @@ class TableTest(unittest.TestCase):
         t.finish()
         self.assertEqual(t.hand.state.starting_stacks,
                          tuple(min(p.stack, 3000) for p in t.hand.players))
+
+    def test_hand_limit_resets_after_loss_before_next_blind(self):
+        for start, limit in [(4000, 1500), (8000, 3000)]:
+            with self.subTest(start=start):
+                t = Table(self.store)
+                a, b = [t.connect(self.store.login(None)[0]) for _ in range(2)]
+                a.stack, b.stack = start, 8000
+                t.start()
+                t.act("raise", 2500)
+                t.act("call")
+                seat = t.view(b)["seats"][0]
+                self.assertEqual((seat["available"], seat["handLimit"]), (500, 3000))
+                t.act("raise", 100)
+                t.act("fold")
+                seat = t.view(a)["seats"][0]
+                self.assertEqual((seat["stack"], seat["available"], seat["handLimit"]),
+                                 (start - 2500, limit, limit))
+                t.finish()
+                seat = t.view(a)["seats"][0]
+                self.assertEqual((seat["available"], seat["handLimit"]), (limit - 10, limit))
+                t.act("call")
+                self.assertEqual(t.view(a)["legal"]["max"], limit)
 
     def test_streak_continues_over_reconnect_then_ends_on_loss(self):
         t = self.table
@@ -294,6 +316,123 @@ class TableTest(unittest.TestCase):
         t.disconnect(b)
         with self.assertRaisesRegex(ValueError, "在座"):
             t.react(a, data)
+
+    def test_daily_refills_survive_qq_login_and_reset_at_beijing_midnight(self):
+        t = self.table
+        qq = "111111"
+        p = t.connect(self.store.login_qq(qq, "小麦")[0])
+        other = self.add()
+        def bust(player):
+            with self.store.db as db:
+                db.execute("UPDATE players SET stack=0 WHERE id=?", (player.id,))
+            player.stack = 0
+
+        midnight = (int(time.time()) + 28800) // 86400 * 86400 + 57600
+        with patch("table.time.time", return_value=midnight-1) as clock:
+            for n in (3, 2, 1):
+                bust(p)
+                self.assertEqual(t.view(p)["refillsLeft"], n)
+                t.command(p, dict(type="refill"))
+                self.assertEqual((p.stack, p.score), (2000, 0))
+                with self.assertRaises(ValueError):
+                    t.command(p, dict(type="refill"))
+            bust(p)
+            t.leave(p)
+            p = t.connect(self.store.login_qq(qq, "新群名片")[0])
+            self.assertFalse(t.view(p)["canRefill"])
+            with self.assertRaisesRegex(ValueError, "3 次"):
+                t.command(p, dict(type="refill"))
+            bust(other)
+            self.assertEqual(t.view(other)["refillsLeft"], 3)
+            clock.return_value = midnight
+            self.assertTrue(t.tick())
+            self.assertEqual(t.view(p)["refillsLeft"], 3)
+            t.command(p, dict(type="refill"))
+            self.assertEqual(p.stack, 2000)
+
+    def test_exclusive_tip_and_replay_protection(self):
+        t = self.table
+        a, b, c = self.add(), self.add(), self.add()
+        start = dict(type="tipStart", target=b.id)
+        with patch("table.time.monotonic", return_value=100) as clock:
+            t.command(a, start)
+            token = t.view(a)["tip"]["token"]
+            self.assertIsNone(t.view(b)["tip"])
+            for sender, target in [(b,a), (c,b), (a,c)]:
+                with self.assertRaisesRegex(ValueError, "打赏进行中"):
+                    t.command(sender, dict(type="tipStart", target=target.id))
+            data = dict(item="tip", target=b.id, amount=3000, token=token)
+            for invalid in (dict(data,target=c.id), dict(data,token=""), dict(data,target=[b.id,c.id]),
+                            *(dict(data,amount=n) for n in (0, -1, True, 1.5, "1", 3001))):
+                with self.assertRaises(ValueError):
+                    t.react(a, invalid)
+            self.assertEqual(t.react(a, data)["amount"], 3000)
+            self.assertEqual((a.stack, b.stack, a.score, b.score), (-2000, 4000, -3000, 3000))
+            with self.assertRaisesRegex(ValueError, "冷却"):
+                t.react(a, dict(item="beg", target=a.id))
+            clock.return_value += 1
+            t.react(a, dict(item="beg", target=a.id))
+            with self.assertRaisesRegex(ValueError, "打赏进行中"):
+                t.command(c, start)
+            clock.return_value += 2
+            with self.assertRaises(ValueError):
+                t.react(a, data)
+            t.command(c, start)
+            t.command(c, dict(type="tipCancel", target=b.id))
+            t.command(b, dict(type="tipStart",target=c.id))
+            t.disconnect(c)
+            self.assertFalse(t.view(b)["tipBusy"])
+            t.command(b, dict(type="tipStart",target=a.id))
+            clock.return_value += 31
+            t.tick()
+            self.assertFalse(t.view(a)["tipBusy"])
+            self.assertEqual(self.store.db.execute("SELECT count(*) FROM tips").fetchone()[0], 1)
+
+    def test_tip_during_hand_preserves_betting_and_settles_once(self):
+        t = self.table
+        player, token = self.store.login(None)
+        a, b = t.connect(player), self.add()
+        t.start()
+        before = t.view(a)
+        t.command(a, dict(type="tipStart", target=b.id))
+        t.react(a, dict(item="tip", target=b.id, amount=1750, token=t.view(a)["tip"]["token"]))
+        self.assertEqual(t.view(a)["legal"], before["legal"])
+        self.assertEqual(t.view(a)["seats"][0]["available"], 995)
+        self.assertFalse(t.view(a)["canRefill"])
+        t.act("fold")
+        self.assertEqual((a.stack, a.score, b.stack, b.score), (-755, -1755, 2755, 1755))
+        self.assertEqual(self.store.find(token).profile(), a.profile())
+        self.assertEqual(self.store.history(a.id)[0]["delta"], -5)
+        t.command(a, dict(type="refill"))
+        self.assertEqual((a.stack, a.score), (1245, -1755))
+        self.assertEqual(self.store.find(token).profile(), a.profile())
+
+    def test_broke_spectator_can_request_and_receive_tip(self):
+        t = self.table
+        a, b, c = self.add(), self.add(), self.add()
+        self.store.tip(c, a, 1000)
+        t.start()
+        self.assertTrue(t.watching(c))
+        t.react(c, dict(target=c.id, item="beg"))
+        with self.assertRaises(ValueError):
+            t.react(c, dict(target=a.id, item="beg"))
+        t.command(a, dict(type="tipStart",target=c.id))
+        t.react(a, dict(item="tip", amount=1000, target=c.id, token=t.view(a)["tip"]["token"]))
+        self.assertEqual(c.stack, 1000)
+        self.assertNotIn(c, t.hand.players)
+        t.act("fold")
+        t.finish()
+        self.assertIn(c, t.hand.players)
+
+    def test_tip_rolls_back_if_recipient_balance_changed(self):
+        a, b = self.add(), self.add()
+        b.stack += 1
+        with self.assertRaises(ValueError):
+            self.store.tip(a, b, 300)
+        self.assertEqual((a.stack, a.score), (1000, 0))
+        self.assertEqual(tuple(self.store.db.execute("SELECT stack,score FROM players WHERE id=?",
+                                                      (a.id,)).fetchone()), (1000, 0))
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM tips").fetchone()[0], 0)
 
 
 def read_until(ws, test):

@@ -6,10 +6,12 @@ export interface Player {
 }
 export interface ChatLine { id: number; photo: string|null; text: string; name: string; time: number }
 export type Tier = 'low' | 'medium' | 'high' | 'special'
-export type Gift = 'flower' | 'tomato' | 'egg'
-export interface Reaction { sender: number; target: number; item: Gift; readyAt: number }
+export type Gift = 'flower' | 'tomato' | 'egg' | 'tip'
+export const stickers = {beg:'求打赏', allin:'来梭哈', mercy:'放过我', shock:'这能输'} as const
+export type Sticker = keyof typeof stickers
+export interface Reaction { sender: number; target: number; item: Gift|Sticker; readyAt: number; amount?:number }
 export interface Seat extends Player {
-  available: number; streak: number
+  available: number; handLimit: number; streak: number; canReceiveTip: boolean
   active: boolean; offline: boolean; away: boolean; leaving: boolean; cards?: string[]; bet?: number
   folded?: boolean; dealer?: boolean; action?: string; delta?: number; rank?: string; best?: string[]
   tier?: Tier | null
@@ -23,6 +25,8 @@ export interface Snapshot {
   handCap: number; refillAmount: number; turnSeconds: number
   me: Player; seats: (Seat|null)[]; queue: number; version: number; hand: number
   watchOnly: boolean; paused: boolean; canRefill: boolean
+  refillsLeft: number|null
+  tipLimit: number; tipBusy: boolean; tip: {target:number;token:string;expires:number}|null
   actor: number|null; phase: 'idle'|'play'|'starting'|'result'; street: string
   legal: null|{call: number; min: number|null; max: number|null; matched: number; fold: boolean}
   board: string[]; pot: number; events: EventRow[]; blinds: number[]; deadline: number; now: number
