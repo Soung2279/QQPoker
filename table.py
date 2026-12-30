@@ -6,7 +6,7 @@ from collections import deque
 
 from astrbot_plugin_qqpoker.records import highlights
 from hand import BLINDS, HAND_CAP, Hand
-from store import NAMES, Player
+from store import NAMES, REFILL, Player
 
 SEATS = 10
 TURN_SECONDS = 25
@@ -220,7 +220,7 @@ class Table:
                     or (self.managed(p) and not p.stack)):
                 self.leave(p)
             elif p.bot and not p.stack:
-                p.stack = 1000
+                p.stack = REFILL
         self.schedule()
         if self.deadline:
             self.start()
@@ -346,7 +346,7 @@ class Table:
         remaining = self.reaction_until.get(p.id, 0) - time.monotonic()
         watching = self.watching(p)
         return dict(type="table", me=p.profile(), seats=seats, hand=self.number, blinds=BLINDS,
-                    handCap=HAND_CAP, turnSeconds=TURN_SECONDS,
+                    handCap=HAND_CAP, refillAmount=REFILL, turnSeconds=TURN_SECONDS,
                     watchOnly=watching, paused=self.paused_since is not None,
                     canRefill=self.can_refill(p),
                     reactionReadyAt=time.time() + remaining if remaining > 0 else 0,

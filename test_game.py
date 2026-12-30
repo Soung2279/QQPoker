@@ -22,39 +22,54 @@ class TableTest(unittest.TestCase):
         p, _ = self.store.login(None)
         return self.table.connect(p)
 
+    def test_refill_only_at_zero_keeps_score_and_survives_relogin(self):
+        p, token = self.store.login(None)
+        self.assertEqual(p.stack, 1000)
+        self.table.connect(p)
+        p.stack, p.score = 0, -1000
+        self.store.db.execute("UPDATE players SET stack=0,score=-1000 WHERE id=?", (p.id,))
+        self.assertEqual(self.table.view(p)["refillAmount"], 2000)
+        self.table.command(p, {"type": "refill"})
+        with self.assertRaises(ValueError):
+            self.table.command(p, {"type": "refill"})
+        saved = self.store.find(token)
+        self.assertEqual((p.stack, saved.stack, saved.score), (2000, 2000, -1000))
+        credits = self.store.db.execute("SELECT amount FROM credits WHERE player=? ORDER BY rowid", (p.id,))
+        self.assertEqual([row[0] for row in credits], [1000, 2000])
+
     def test_hand_cap_across_streets_preserves_reserve_and_history(self):
         t = self.table
         a, b, c = self.add(), self.add(), self.add()
         a.stack, b.stack, c.stack = 5200, 3800, 900
         t.start()
         view = t.view(a)
-        self.assertEqual(view["handCap"], 2500)
-        self.assertEqual(view["legal"]["max"], 2500)
+        self.assertEqual(view["handCap"], 3000)
+        self.assertEqual(view["legal"]["max"], 3000)
         self.assertEqual({s["id"]: s["available"] for s in view["seats"] if s},
-                         {a.id: 2500, b.id: 2490, c.id: 895})
+                         {a.id: 3000, b.id: 2990, c.id: 895})
         t.act("raise", 500)
         t.act("call")
         t.act("call")
         t.act("call")
         self.assertIs(t.hand.actor, b)
-        self.assertEqual(t.view(b)["legal"]["max"], 2000)
+        self.assertEqual(t.view(b)["legal"]["max"], 2500)
         with self.assertRaises(ValueError):
-            t.act("raise", 2001)
-        t.act("raise", 2000)
+            t.act("raise", 2501)
+        t.act("raise", 2500)
         seat = next(s for s in t.view(a)["seats"] if s and s["id"] == b.id)
-        self.assertEqual((seat["stack"], seat["available"]), (1300, 0))
+        self.assertEqual((seat["stack"], seat["available"]), (800, 0))
         t.act("call")
         t.act("call")
         self.assertEqual(sum(p.stack for p in (a, b, c)), 9900)
-        self.assertEqual(sum(w["amount"] for w in t.hand.summary["awards"]), 5900)
+        self.assertEqual(sum(w["amount"] for w in t.hand.summary["awards"]), 6900)
         for p, start in [(a, 5200), (b, 3800), (c, 900)]:
             row = self.store.db.execute("SELECT invested,ending,delta FROM results WHERE player=?",
                                         (p.id,)).fetchone()
-            self.assertEqual(tuple(row), (min(start, 2500), start + p.score, p.score))
+            self.assertEqual(tuple(row), (min(start, 3000), start + p.score, p.score))
             self.assertEqual(p.stack, row["ending"])
         t.finish()
         self.assertEqual(t.hand.state.starting_stacks,
-                         tuple(min(p.stack, 2500) for p in t.hand.players))
+                         tuple(min(p.stack, 3000) for p in t.hand.players))
 
     def test_streak_continues_over_reconnect_then_ends_on_loss(self):
         t = self.table

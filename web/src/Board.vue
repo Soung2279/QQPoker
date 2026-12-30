@@ -142,7 +142,7 @@ function fold(el:Element, done:()=>void) {
       <template v-else-if="t.canRefill">
         <h1>筹码已用完</h1>
         <p>补充筹码不影响累计战绩</p>
-        <button class="primary" @click="send('refill')"><Coins/> 补充 1,000</button>
+        <button class="primary" @click="send('refill')"><Coins/> 补充 {{fmt(t.refillAmount)}}</button>
       </template>
       <template v-else-if="!mine">
         <h1>{{ t.queue ? `候补第 ${t.queue} 位` : '你已离座' }}</h1>

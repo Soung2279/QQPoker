@@ -62,7 +62,7 @@ function move(action:string) {
         <template v-else>{{legal.matched?'加注':'下注'}}<ArrowUp :size="17"/></template>
       </button>
     </template>
-    <button v-else-if="table.canRefill" class="primary" @click="send('refill')"><Coins/>补充 1,000</button>
+    <button v-else-if="table.canRefill" class="primary" @click="send('refill')"><Coins/>补充 {{fmt(table.refillAmount)}}</button>
     <div v-else-if="table.watchOnly && (mine || table.queue)" class="watch-status" role="status">
       <Eye :size="18"/>
       <span v-if="table.queue">观战中 · 候补第 {{table.queue}} 位</span>

@@ -11,6 +11,7 @@ from astrbot_plugin_qqpoker.records import round_stats
 from hand import replay_investments
 
 BUY_IN = 1000
+REFILL = 2000
 NAMES = ("阿柴", "赤狐", "小麦", "大熊", "夜枭", "阿灰", "团子", "阿狸", "栗子")
 
 
@@ -165,9 +166,9 @@ class Store:
 
     def refill(self, player):
         with self.db as db:
-            db.execute("UPDATE players SET stack=? WHERE id=? AND stack=0", (BUY_IN, player.id))
-            db.execute("INSERT INTO credits(player,amount) VALUES(?,?)", (player.id, BUY_IN))
-        player.stack = BUY_IN
+            db.execute("UPDATE players SET stack=? WHERE id=? AND stack=0", (REFILL, player.id))
+            db.execute("INSERT INTO credits(player,amount) VALUES(?,?)", (player.id, REFILL))
+        player.stack = REFILL
 
     def last_hand(self):
         return self.db.execute("SELECT coalesce(max(id),0) FROM hands").fetchone()[0]

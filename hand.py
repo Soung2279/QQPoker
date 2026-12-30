@@ -8,7 +8,7 @@ import pokerkit as pk
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
 
 BLINDS = (5, 10)
-HAND_CAP = 2500
+HAND_CAP = 3000
 GAME = pk.NoLimitTexasHoldem(tuple(pk.Automation), False, 0, BLINDS, BLINDS[1],
                             mode=pk.Mode.CASH_GAME)
 LABELS = dict(zip(pk.Label, ("高牌", "一对", "两对", "三条", "顺子", "同花",

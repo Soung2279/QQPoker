@@ -20,7 +20,7 @@ export interface Round {
 }
 export interface EventRow { id: number; text: string; kind: string; time: number }
 export interface Snapshot {
-  handCap: number; turnSeconds: number
+  handCap: number; refillAmount: number; turnSeconds: number
   me: Player; seats: (Seat|null)[]; queue: number; version: number; hand: number
   watchOnly: boolean; paused: boolean; canRefill: boolean
   actor: number|null; phase: 'idle'|'play'|'starting'|'result'; street: string
