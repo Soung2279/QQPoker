@@ -56,12 +56,13 @@ class Table:
         if store.weekly_completed(self.weekly_due):
             self.weekly_due += WEEK
         self.loop = loop
-        self.weekly_job = None
+        self.settlement_job = None
+        self.settlement_version = 0
         self.weekly_retry = 0
         self.tip_pair = None
         self.tip_token = None
         self.tip_until = 0
-        self.settle_weekly(now)
+        self.settle_diamonds(now)
 
     def notice(self, text, kind="info"):
         self.event_no += 1
@@ -76,7 +77,7 @@ class Table:
 
     @property
     def settling(self):
-        return self.weekly_job is not None or time.time() >= self.weekly_due
+        return self.settlement_job is not None or time.time() >= self.weekly_due
 
     def can_start(self, ready):
         if self.settling:
@@ -268,7 +269,7 @@ class Table:
         h = self.hand
         if not h.state.status:
             h.settle(self.store)
-            self.settle_weekly(time.time())
+            self.settle_diamonds(time.time())
             winners = [r for r in h.summary["results"] if r["delta"] > 0]
             self.streaks = {r["id"]: self.streaks.get(r["id"], 0) + 1 for r in winners}
             names = "、".join(r["name"] for r in winners)
@@ -314,12 +315,12 @@ class Table:
         if self.deadline:
             self.start()
 
-    def settle_weekly(self, now):
-        job = self.weekly_job
+    def settle_diamonds(self, now):
+        job = self.settlement_job
         if job is not None:
             if not job.done():
                 return False
-            self.weekly_job = None
+            self.settlement_job = None
         else:
             if now < self.weekly_due or now < self.weekly_retry:
                 return False
@@ -331,17 +332,18 @@ class Table:
             if self.hand and not self.hand.summary:
                 return False
             if self.loop:
-                self.weekly_job = self.loop.run_in_executor(None, self.store.settle_weekly, self.weekly_due)
+                self.settlement_job = self.loop.run_in_executor(None, self.store.settle_diamonds, self.weekly_due)
                 self.schedule()
                 return True
         try:
-            balances = job.result() if job else self.store.settle_weekly(self.weekly_due)
+            balances = job.result() if job else self.store.settle_diamonds(self.weekly_due)
         except sqlite3.Error:
-            logging.exception("Weekly chip conversion failed")
+            logging.exception("Diamond settlement failed")
             self.weekly_retry = now + 1
             self.schedule()
             return True
         self.weekly_due += WEEK
+        self.settlement_version += 1
         members = {p.id: p for p in self.people() + self.queue}
         members.update(self.online)
         for pid, player in members.items():
@@ -352,7 +354,7 @@ class Table:
 
     def tick(self):
         now = time.time()
-        changed = self.settle_weekly(now)
+        changed = self.settle_diamonds(now)
         day = refill_day(now)
         if day != self.day:
             self.day = day
@@ -558,7 +560,7 @@ class Table:
                        expires=time.time() + self.tip_until - time.monotonic())
         return dict(type="table", me=p.profile(), seats=seats, hand=self.number, blinds=BLINDS,
                     framePrices=FRAME_PRICES, ownedFrames=p.owned_frames.copy(),
-                    weeklyDue=self.weekly_due, settling=self.settling,
+                    weeklyDue=self.weekly_due, settling=self.settling, settlementVersion=self.settlement_version,
                     handCap=HAND_CAP, refillAmount=REFILL, turnSeconds=TURN_SECONDS,
                     watchOnly=watching, paused=self.paused_since is not None,
                     canRefill=bool(left), refillsLeft=left,

@@ -3,6 +3,7 @@ const format = amount => amount.toLocaleString('en-US')
 const pageSize = 12
 const dialog = $('dialog')
 const kickDialog = $('#kickDialog')
+const settleDialog = $('#settleDialog')
 const chips = $('#chips')
 let snapshot
 let editing
@@ -24,7 +25,10 @@ function notice(message = '', error = false) {
 function lock(value) {
   busy = value
   $('#refresh').disabled = busy
-  document.querySelectorAll('.controls button').forEach(button => { button.disabled = busy })
+  $('#settle').disabled = busy || snapshot?.settling || !snapshot?.players.length
+  document.querySelectorAll('.controls button').forEach(button => {
+    button.disabled = busy || (snapshot?.settling && button.classList.contains('edit'))
+  })
 }
 
 function identity(container, player) {
@@ -61,7 +65,7 @@ function render() {
     row.querySelector('.mobile-status').textContent = player.status || ''
     row.querySelector('.amount b').textContent = format(player.stack)
     const button = row.querySelector('.edit')
-    button.disabled = busy
+    button.disabled = busy || snapshot.settling
     button.addEventListener('click', () => edit(player))
     if (player.session) {
       const kick = row.querySelector('.kick')
@@ -97,6 +101,9 @@ function show(data) {
   const time = new Date().toLocaleTimeString('zh-CN', {hour12: false})
   $('#summary').textContent = `共 ${data.players.length} 人 · ${online} 人在线 · ${time} 更新`
   service(data.hand ? `第 ${data.hand} 手进行中` : '服务运行中', true)
+  if (data.settling) {
+    notice(data.hand ? `等待第 ${data.hand} 手结束后进行全员钻石结算…` : '正在结算全员钻石…')
+  }
   render()
 }
 
@@ -114,16 +121,39 @@ async function refresh(message = '', error = true) {
   }
 }
 
-function roomVisible() {
-  return filter === 'room' && !document.hidden && !busy && !dialog.open && !kickDialog.open
+$('#settle').onclick = () => settleDialog.showModal()
+$('#cancelSettle').onclick = () => settleDialog.close()
+$('#confirmSettle').onclick = async () => {
+  if (busy || snapshot.settling) return
+  const {instance, version} = snapshot
+  settleDialog.close()
+  notice('正在结算全员钻石并重启牌桌…')
+  const data = await submitAndRestart('./settle', {instance, version})
+  if (!data) return
+  if (data.players.length && data.players.every(player => player.stack === 5000)) {
+    notice('全员钻石结算完成，牌桌已重启。已重新读取数据库，所有账户均为 5,000 筹码。')
+  } else {
+    notice('牌桌已重启，部分账户余额与结算值不同，请核对最新数据。', true)
+  }
 }
+
+function roomVisible() {
+  return filter === 'room' && !snapshot?.settling && !document.hidden && !busy && !document.querySelector('dialog[open]')
+}
+
+setInterval(() => {
+  if (snapshot?.settling && !busy && !document.querySelector('dialog[open]')) refresh()
+}, 1000)
 
 setInterval(async () => {
   if (!roomVisible()) return
   const previous = snapshot
   try {
     const data = await readAccounts()
-    if (roomVisible() && snapshot === previous) show(data)
+    if (roomVisible() && snapshot === previous) {
+      show(data)
+      lock(false)
+    }
   } catch {
     if (roomVisible() && snapshot === previous) service('等待重连')
   }
@@ -170,7 +200,23 @@ function edit(player) {
   chips.select()
 }
 
-async function verifyRestart(edit) {
+async function submitAndRestart(url, body) {
+  lock(true)
+  service('正在重启')
+  let response
+  try {
+    response = await fetch(url, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body), signal: AbortSignal.timeout(8000)
+    })
+  } catch {
+    // The server can disconnect after commit. Only retry the read.
+  }
+  if (response && !response.ok) {
+    const error = await response.json().catch(() => null)
+    await refresh(typeof error?.detail === 'string' ? error.detail : '提交失败，请核对账户后重试。')
+    return
+  }
   const deadline = Date.now() + 20000
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 450))
@@ -180,16 +226,10 @@ async function verifyRestart(edit) {
     } catch {
       continue
     }
-    if (data.instance === edit.instance) continue
+    if (data.instance === body.instance) continue
     show(data)
     lock(false)
-    const player = data.players.find(account => account.id === editing.id)
-    if (player?.stack === edit.amount) {
-      notice(`已重启牌桌，${player.name}的筹码已从 ${format(edit.expected)} 更新为 ${format(edit.amount)}。`)
-    } else {
-      notice('牌桌已重启，账户余额与输入值不同，请核对最新数据。', true)
-    }
-    return
+    return data
   }
   service('等待连接')
   notice('暂时无法确认重启结果，请刷新核对账户余额。', true)
@@ -203,25 +243,16 @@ $('form').addEventListener('submit', async event => {
     instance: snapshot.instance, hand: snapshot.hand,
     expected: editing.stack, amount: Number(chips.value)
   }
-  lock(true)
   dialog.close()
   notice('正在保存筹码并重启牌桌…')
-  service('正在重启')
-  let response
-  try {
-    response = await fetch(`./players/${editing.id}`, {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(edit), signal: AbortSignal.timeout(8000)
-    })
-  } catch {
-    // The server can disconnect after commit. Never resubmit a balance change.
+  const data = await submitAndRestart(`./players/${editing.id}`, edit)
+  if (!data) return
+  const player = data.players.find(account => account.id === editing.id)
+  if (player?.stack === edit.amount) {
+    notice(`已重启牌桌，${player.name}的筹码已从 ${format(edit.expected)} 更新为 ${format(edit.amount)}。`)
+  } else {
+    notice('牌桌已重启，账户余额与输入值不同，请核对最新数据。', true)
   }
-  if (response && !response.ok) {
-    const error = await response.json().catch(() => null)
-    await refresh(typeof error?.detail === 'string' ? error.detail : '保存失败，请核对账户后重试。')
-    return
-  }
-  await verifyRestart(edit)
 })
 
 $('.filters').addEventListener('click', event => {

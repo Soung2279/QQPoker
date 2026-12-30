@@ -166,15 +166,16 @@ class Store:
         return self.db.execute("SELECT 1 FROM weekly_settlements WHERE scheduled=?",
                                (scheduled,)).fetchone() is not None
 
-    def settle_weekly(self, scheduled):
+    def settle_diamonds(self, scheduled=None):
         # The unique marker and all conversions commit or roll back together.
         # File-backed tables run this on a worker with its own SQLite connection.
         connection = nullcontext(self.db) if self.path == Path(":memory:") else closing(sqlite3.connect(self.path))
         with connection as db, db:
-            marker = db.execute("INSERT OR IGNORE INTO weekly_settlements(scheduled) VALUES(?)",
-                                (scheduled,))
-            if not marker.rowcount:
-                return {}
+            if scheduled is not None:
+                marker = db.execute("INSERT OR IGNORE INTO weekly_settlements(scheduled) VALUES(?)",
+                                    (scheduled,))
+                if not marker.rowcount:
+                    return {}
             rows = db.execute("""
                 UPDATE players SET diamonds=diamonds + max(stack - debt, 0) / ?,
                                    stack=?, debt=0

@@ -118,8 +118,8 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-                if table.weekly_job is not None:
-                    await asyncio.gather(table.weekly_job, return_exceptions=True)
+                if table.settlement_job is not None:
+                    await asyncio.gather(table.settlement_job, return_exceptions=True)
                 await bridge.close()
                 table.store.db.close()
 

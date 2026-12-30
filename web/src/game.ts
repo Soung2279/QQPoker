@@ -26,7 +26,8 @@ export interface EventRow { id: number; text: string; kind: string; time: number
 export interface Snapshot {
   ownedFrames?: Frame[]
   framePrices?: Record<Exclude<Frame, 'base'>, number>
-  weeklyDue?: number; settling?: boolean; handCap: number; refillAmount: number; turnSeconds: number
+  weeklyDue?: number; settling?: boolean; settlementVersion?: number
+  handCap: number; refillAmount: number; turnSeconds: number
   me: Player; seats: (Seat|null)[]; queue: number; version: number; hand: number
   watchOnly: boolean; paused: boolean; canRefill: boolean
   refillsLeft: number|null

@@ -21,6 +21,11 @@ class KickRequest(BaseModel):
     session: str
 
 
+class SettlementRequest(BaseModel):
+    instance: str
+    version: StrictInt
+
+
 def admin_app(game, kick):
     admin = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -78,7 +83,24 @@ def admin_app(game, kick):
                 account["status"] = room_status(table, members[pid])
             elif pid in table.forced:
                 account["status"] = "托管离桌中"
-        return dict(instance=game.state.instance, hand=unfinished_hand(), players=accounts)
+        return dict(instance=game.state.instance, hand=unfinished_hand(), players=accounts,
+                    settling=table.settling, version=table.settlement_version)
+
+    @admin.post("/settle")
+    async def settle(request: SettlementRequest):
+        table = game.state.table
+        if not game.state.restart:
+            raise HTTPException(503, "请通过本机启动脚本运行牌桌")
+        if (game.state.restarting or request.instance != game.state.instance
+                or request.version != table.settlement_version or table.settling):
+            raise HTTPException(409, "结算状态已变化，请核对最新账户余额")
+        # Keep play suspended from the balance read through stopping the old table.
+        try:
+            table.store.settle_diamonds()
+        except sqlite3.Error:
+            raise HTTPException(503, "钻石结算失败，请核对账户后重试") from None
+        game.state.restart()
+        return {"settled": True}
 
     @admin.post("/players/{player_id}/kick")
     async def remove(player_id: int, request: KickRequest):

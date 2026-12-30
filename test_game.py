@@ -114,10 +114,10 @@ class TableTest(unittest.TestCase):
                           BEGIN SELECT raise(ABORT, 'busy'); END""")
         with patch("table.time.time", return_value=sunday + 3600) as clock:
             with self.assertRaises(sqlite3.IntegrityError):
-                store.settle_weekly(sunday)
+                store.settle_diamonds(sunday)
             self.assertFalse(store.weekly_completed(sunday))
             store.db.execute("DROP TRIGGER simulate_failure")
-            with patch.object(store, "settle_weekly", side_effect=sqlite3.OperationalError("busy")), \
+            with patch.object(store, "settle_diamonds", side_effect=sqlite3.OperationalError("busy")), \
                     self.assertLogs(level="ERROR"):
                 table = Table(store)
             live = table.connect(store.find(token))
@@ -690,6 +690,52 @@ def read_until(ws, test):
 
 
 class LocalAdminTest(unittest.TestCase):
+    def test_manual_settlement_aborts_hand_and_restarts_once(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"
+        store = Store(path)
+        player, token = store.login(None)
+        other, offline = store.login_qq("12345678", "离线")
+        with store.db as db:
+            db.execute("UPDATE players SET stack=25321,diamonds=3 WHERE id=?", (player.id,))
+            db.execute("UPDATE players SET debt=1500,score=-1500 WHERE id=?", (other.id,))
+        store.db.close()
+        app = make_app(path, bridge_url="http://127.0.0.1:0")
+        origin = "http://127.0.0.1:8765"
+        with TestClient(app, base_url=origin, client=("127.0.0.1", 51234)) as client:
+            def stop_table():
+                app.state.restarting = True
+
+            with patch.object(app.state, "restart", side_effect=stop_table) as restart, \
+                    client.websocket_connect("/ws") as ws:
+                ws.send_json(dict(type="hello", token=token))
+                ws.receive_json()
+                ws.receive_json()
+                ws.send_json(dict(type="addBot"))
+                ws.receive_json()
+                client.portal.call(app.state.table.start)
+                data = client.get("/admin/players").json()
+                self.assertEqual(data["hand"], 1)
+                body = dict(instance=data["instance"], version=data["version"])
+                url = "/admin/settle"
+                self.assertEqual(client.post(url, json=body).status_code, 403)
+                client.headers["Origin"] = origin
+                self.assertEqual(client.post(url, json=body | {"instance": "old"}).status_code, 409)
+                with patch.object(Store, "settle_diamonds", side_effect=sqlite3.OperationalError("busy")):
+                    self.assertEqual(client.post(url, json=body).status_code, 503)
+                restart.assert_not_called()
+                self.assertEqual(client.get("/admin/players").json()["hand"], 1)
+                self.assertEqual(client.post(url, json=body).status_code, 200)
+                self.assertEqual(client.post(url, json=body).status_code, 503)
+                restart.assert_called_once()
+        saved = Store(path)
+        self.addCleanup(saved.db.close)
+        self.assertEqual(saved.last_hand(), 0)
+        self.assertEqual(saved.db.execute("SELECT count(*) FROM weekly_settlements").fetchone()[0], 0)
+        live = saved.find(token)
+        self.assertEqual((live.stack, live.diamonds, live.hands, live.score), (5000, 5, 0, 0))
+        p = saved.find(offline)
+        self.assertEqual((p.stack, p.diamonds, p.score), (5000, 0, -1500))
+
     def test_kick_invalidates_automatic_reconnect_and_stale_admin_requests(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"
         app = make_app(path, bridge_url="http://127.0.0.1:0")
@@ -768,14 +814,14 @@ class WebSocketTest(unittest.TestCase):
         store.set_chips(p.id, 1000, 21700)
         store.db.close()
         release = threading.Event()
-        settle = Store.settle_weekly
+        settle = Store.settle_diamonds
 
         def delayed(store, scheduled):
             if not release.wait(5):
                 raise TimeoutError("Room did not open during settlement")
             return settle(store, scheduled)
 
-        with patch("table.time.time", return_value=1798945200), patch.object(Store, "settle_weekly", delayed):
+        with patch("table.time.time", return_value=1798945200), patch.object(Store, "settle_diamonds", delayed):
             with TestClient(make_app(path, bridge_url="http://127.0.0.1:0")) as client, client.websocket_connect("/ws") as ws:
                 ws.send_json(dict(type="hello", token=token))
                 ws.receive_json()

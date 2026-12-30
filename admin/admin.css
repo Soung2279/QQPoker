@@ -20,6 +20,8 @@ header { background: #12243e; color: white }
 .service.online::before { background: #58e0b3; box-shadow: 0 0 0 4px #58e0b31a }
 .heading, .tools { justify-content: space-between }
 .heading { margin: 38px 0 20px }
+.toolbar { display: flex; gap: 10px }
+#settle { color: #205ebd; border-color: #b5cbed }
 h1, h2, p { margin: 0 }
 h1 { font-size: 27px; margin-bottom: 5px }
 p, small, footer, .pages, .presence { color: #61738b; font-size: 13px }
@@ -72,8 +74,8 @@ td.amount { font-size: 16px }
 .controls { display: flex; justify-content: end; gap: 6px }
 .edit, .kick { background: #edf4ff; color: #205ebd; font-size: 13px; padding: 6px 14px; border: none }
 .kick { background: #fff1ed; color: #b73e27 }
-.kick:hover:enabled, #confirmKick { background: #be4027; color: white }
-#confirmKick:hover { background: #a6301a }
+.kick:hover:enabled, #confirmKick, #confirmSettle { background: #be4027; color: white }
+#confirmKick:hover, #confirmSettle:hover { background: #a6301a }
 #empty { padding: 54px 12px; text-align: center }
 .pages { border-top: 1px solid #e9eef4; padding: 14px 24px; gap: 14px }
 .pages button { padding: 2px 12px; font-size: 18px }
@@ -97,7 +99,7 @@ dialog label { display: block; margin: 18px 0 6px; font-weight: 600 }
   .filters button { padding-inline: 9px }
 }
 @media (max-width: 720px) {
-  .heading { margin: 22px 0 14px }
+  .heading { margin: 22px 0 14px; flex-wrap: wrap; gap: 12px }
   .tools { flex-direction: column-reverse; align-items: start; padding: 14px }
   .search { width: 100% }
   .bar { height: 58px }

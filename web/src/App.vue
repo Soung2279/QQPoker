@@ -101,7 +101,7 @@ const when = (d:string)=>new Date(d).toLocaleString('zh-CN',{month:'numeric',day
 watch(()=>t.value?.phase, phase=>{
   if (phase==='result'&&!t.value?.watchOnly&&['history','ranking'].includes(panel.value)) send(panel.value)
 })
-watch(()=>t.value?.weeklyDue, ()=>{
+watch(()=>t.value?.settlementVersion, ()=>{
   if(panel.value==='ranking' && !t.value?.watchOnly) send('ranking')
 })
 watch(reaction,event=>{
