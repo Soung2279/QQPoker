@@ -150,7 +150,6 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
   }
   loginError.value = ''
   status.value = 'connecting'
-  let retryGroup = false
   const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)
   ws = socket
   socket.onopen = () => {
@@ -160,10 +159,6 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
     if (socket !== ws) return
     const msg = JSON.parse(e.data)
     if (msg.type === 'loginError') {
-      if (msg.retryable && hello.token && table.value?.me.member) {
-        retryGroup = true
-        return
-      }
       if (hello.token && hello.token === session.getItem(guestKey)) session.removeItem(guestKey)
       loginError.value = msg.message
       clearTable()
@@ -211,7 +206,7 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
       status.value = 'entry'
     } else {
       status.value = 'offline'
-      retry = window.setTimeout(()=>connect(), retryGroup ? 5000 : 1500)
+      retry = window.setTimeout(()=>connect(), 1500)
     }
   }
 }

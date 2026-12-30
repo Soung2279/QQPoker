@@ -51,8 +51,8 @@ function enter(){
       <input id="qq" type="text" inputmode="numeric" v-model="qq" maxlength="12"
         placeholder="请输入群内的 QQ 号" autocomplete="off" @input="loginError=''"/>
       <p v-if="loginError" role="alert" class="error">{{loginError}}</p>
-      <p v-else-if="ready===false" class="error">群连接暂不可用，请稍后重试</p>
-      <p v-else>入桌时同步群名片、头像和个人战绩</p>
+      <p v-else-if="ready===false">群连接暂不可用，已建档的 QQ 号仍可入桌</p>
+      <p v-else>优先核对群成员，连接中断时使用本地档案</p>
       <button type="submit" class="primary wide">加入牌桌 <ArrowRight :size="19"/></button>
       <button v-if="!remote" type="button" class="guest" @click="guest">以游客身份入桌</button>
       <button v-if="link" type="button" class="guest invite" @click="copyLink"><Copy :size="15"/>复制好友邀请链接</button>

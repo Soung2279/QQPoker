@@ -65,15 +65,13 @@ async def ensure_table(session):
                 break
     if not status:
         raise RuntimeError("牌桌未能启动，请检查 data/table.log。")
-    if not status["astrbot"]:
-        raise RuntimeError("AstrBot / NapCat 尚未连接。请先恢复 QQ 连接。")
     async with session.get(f"http://127.0.0.1:{PORT}/", allow_redirects=False) as r:
         if r.status != 404:
             raise RuntimeError("好友入口检查失败，未启动穿透。")
 
 
 async def probe(session, url):
-    """Check the public page, the group connection and a non-player WS handshake."""
+    """Check the public page and a non-player WS handshake independently of QQ."""
     origin = "https://" + urlsplit(url).netloc
     async with session.get(url, allow_redirects=False) as page:
         cookie = page.cookies.get(COOKIE)
@@ -81,7 +79,10 @@ async def probe(session, url):
                 or "QQPoker" not in await page.text()):
             return False
     async with session.get(origin + "/api/status", allow_redirects=False) as status:
-        if status.status != 200 or await status.json() != {"group":GROUP, "astrbot":True}:
+        if status.status != 200:
+            return False
+        info = await status.json()
+        if not isinstance(info, dict) or info.get("group") != GROUP:
             return False
     async with session.ws_connect(origin + "/ws", origin=origin, compress=15) as ws:
         # No QQ number: this must return a login prompt, never create a guest.
@@ -182,7 +183,7 @@ async def monitor(session, provider, *, process=None, log=None, fixed=None):
                     if not allowed_link(DATA, link):
                         raise RuntimeError("穿透返回的域名不受支持。")
                     READY.write_text(link, "ascii")
-                    print("正在验证公网网页、群连接和 WebSocket…", flush=True)
+                    print("正在验证公网网页和 WebSocket…", flush=True)
             if task is not None and task.done():
                 ok, task = task.result(), None
                 if ok:
@@ -213,9 +214,9 @@ async def monitor(session, provider, *, process=None, log=None, fixed=None):
                 missing = 0 if status else missing + 1
                 if missing >= 3:
                     return "stop"
-                if not status or not status.get("astrbot"):
+                if not status:
                     PENDING.touch()
-                    # A local QQ outage cannot be fixed by rotating the public domain.
+                    # Allow the table to restart without rotating the public domain.
                     deadline = now + 120
                     next_check = now + 5
                 next_local = now + 3
@@ -321,7 +322,7 @@ async def main():
             url = invitation(DATA)
             if not url or not await check(session, url, True) or invitation(DATA) != url:
                 raise RuntimeError("当前没有通过公网验证的好友链接。")
-            print("公网网页、群连接和 WebSocket 验证通过。")
+            print("公网网页和 WebSocket 验证通过。")
             return
         import msvcrt
         with (DATA / "share.lock").open("a+b") as lock:

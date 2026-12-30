@@ -119,16 +119,49 @@ class GroupTest(unittest.TestCase):
             ("get_group_member_list", dict(group_id=GROUP, no_cache=True))] * 3)
         old = self.bot
         self.bot = None
-        self.assertTrue(self.login(token=token).receive_json()["retryable"])
+        self.assertIn("本地档案", self.login(qq="87654321").receive_json()["message"])
+        offline = self.login(qq="12345678")
+        offline_token = offline.receive_json()["token"]
+        saved = offline.receive_json()["me"]
+        self.assertEqual((saved["id"], saved["name"]), (profile["id"], "QQ 昵称"))
+        self.assertEqual(self.login(token=token).receive_json()["type"], "loginError")
+        base = self.bridge.base
+        self.bridge.base = "http://127.0.0.1:0"
+        resumed = self.login(token=offline_token)
+        self.assertEqual(resumed.receive_json()["token"], offline_token)
+        self.assertEqual(resumed.receive_json()["me"]["id"], profile["id"])
+        self.bridge.base = base
         self.bot = old
         self.bot.member["user_id"] = 90909090
-        denied = self.login(token=token).receive_json()
-        self.assertEqual(denied["type"], "loginError")
-        self.assertFalse(denied["retryable"])
+        for credentials in ({"token": offline_token}, {"qq": "12345678"}):
+            denied = self.login(**credentials).receive_json()
+            self.assertEqual(denied["type"], "loginError")
+            self.assertIn("没有在群", denied["message"])
         self.assertFalse(self.bot.handlers)
 
     def test_cloudflare_invitation(self):
         self.check_invitation("poker-unittest.trycloudflare.com")
+
+    def test_napcat_failure_during_hand_allows_rejoin_and_settlement(self):
+        player = self.login(qq="12345678")
+        token = player.receive_json()["token"]
+        uid = player.receive_json()["me"]["id"]
+        guest = self.login()
+        guest.receive_json()
+        guest.receive_json()
+        self.run_async(setattr, self.app.state.table, "deadline", 1)
+        hand = read_until(player, lambda m: m.get("phase") == "play")
+        with patch.object(self.bot, "call_action", side_effect=ConnectionError):
+            self.assertTrue(self.client.get("/api/status").json()["astrbot"])
+            resumed = self.login(token=token)
+            self.assertEqual(resumed.receive_json()["token"], token)
+            table = resumed.receive_json()
+            self.assertEqual(table["me"]["id"], uid)
+            self.assertEqual(table["seats"][0]["cards"], hand["seats"][0]["cards"])
+            resumed.send_json(dict(type="move", hand=hand["hand"], version=hand["version"], move="fold"))
+            result = read_until(resumed, lambda m: m.get("phase") == "result")
+            self.assertEqual(result["me"]["score"], -10)
+            self.assertEqual(self.login(qq="87654321").receive_json()["type"], "loginError")
 
     def test_committed_highlight_and_private_stats(self):
         def play_quads():

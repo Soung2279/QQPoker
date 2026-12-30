@@ -222,15 +222,16 @@ class Store:
                 elif existing[qq] != name:
                     db.execute("UPDATE players SET name=? WHERE qq=?", (name, qq))
 
-    def login_qq(self, qq, name):
-        """One permanent account per group member, independent of browser tokens."""
+    def login_qq(self, qq, name=None):
+        """Without a live group name, only an existing QQ profile can sign in."""
         token = secrets.token_urlsafe(32)
         key = hashlib.sha256(token.encode()).hexdigest()
         with self.db as db:
-            row = db.execute("SELECT id FROM players WHERE qq=?", (qq,)).fetchone()
-            if row:
-                db.execute("UPDATE players SET identity=?,name=? WHERE qq=?", (key, name, qq))
-            else:
+            updated = db.execute("UPDATE players SET identity=?,name=coalesce(?,name) WHERE qq=?",
+                                 (key, name, qq))
+            if not updated.rowcount:
+                if name is None:
+                    raise ValueError("群连接暂不可用，未找到该 QQ 号的本地档案")
                 self._new_member(qq, name, key)
         return self.find(token), token
 

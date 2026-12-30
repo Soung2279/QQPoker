@@ -30,7 +30,7 @@ const full = computed(()=>!t.value?.seats.includes(null))
 const canAdd = computed(()=>!full.value && mine.value)
 const chatOpen = ref(false)
 const showChat = computed(()=>!!t.value?.me.member && playing.value && !!chat.value.length)
-const chatTitle = computed(()=>showChat.value?(chatOpen.value?'收起群聊':'展开群聊'):listening.value?'等待群消息':'正在连接群聊')
+const chatTitle = computed(()=>showChat.value?(chatOpen.value?'收起群聊':'展开群聊'):listening.value?'等待群消息':'群聊暂未连接，可继续游戏')
 watch(showChat, visible=>{ if(!visible) chatOpen.value = false })
 watch(status, value=>{ if(value==='removed') panel.value='' })
 function toggleChat(){

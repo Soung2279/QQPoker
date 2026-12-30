@@ -165,10 +165,17 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                         headers={"Cache-Control": "private, max-age=900",
                                  "X-Content-Type-Options": "nosniff"})
 
+    async def member_name(qq):
+        try:
+            return await app.state.bridge.member(qq)
+        except GroupUnavailable:
+            # A successful lookup that excludes this number still rejects login.
+            return None
+
     async def identify(hello, store, public):
         if "qq" in hello:
             qq = hello["qq"]
-            name = await app.state.bridge.member(qq)
+            name = await member_name(qq)
             table = app.state.table
             if any(p.qq == qq and p.id in table.forced for p in table.people()):
                 raise ValueError("本手正在托管，请等结算后重新入桌")
@@ -184,12 +191,13 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                 raise ValueError("档案已在其他设备登录，请重新入桌")
             if not player.qq:
                 return player, token
-            name = await app.state.bridge.member(player.qq)
+            name = await member_name(player.qq)
             # A different device may have taken over during the OneBot request.
             player = store.find(token)
             if not player:
                 raise ValueError("档案已在其他设备登录，请重新入桌")
-        store.sync_member(player, name)
+        if name is not None:
+            store.sync_member(player, name)
         return player, token
 
     @app.websocket("/ws")
@@ -226,8 +234,7 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
             return
         except ValueError as exc:
             with suppress(RuntimeError, WebSocketDisconnect, OSError):
-                await ws.send_json(dict(type="loginError", message=str(exc),
-                                        retryable=isinstance(exc, GroupUnavailable)))
+                await ws.send_json(dict(type="loginError", message=str(exc)))
                 await ws.close(4003)
             return
         old = clients.get(player.id)
