@@ -60,7 +60,7 @@ onUnmounted(()=>{
 <template>
   <section ref="panel" class="player-card" role="dialog" aria-label="玩家简介">
     <div class="identity">
-      <Avatar :avatar="player.avatar" :photo="player.photo"/>
+      <Avatar :avatar="player.avatar" :photo="player.photo" :score="player.score"/>
       <strong dir="auto">{{player.name}}</strong>
       <button @click="emit('close')" aria-label="关闭简介"><X :size="18"/></button>
     </div>

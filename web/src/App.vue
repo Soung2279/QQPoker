@@ -171,7 +171,7 @@ onMounted(()=>{
             </template>
             <template v-else-if="panel==='profile'">
               <div v-if="t.me.member" class="member-profile">
-                <Avatar :avatar="t.me.avatar" :photo="t.me.photo"/>
+                <Avatar :avatar="t.me.avatar" :photo="t.me.photo" :score="t.me.score"/>
                 <strong>{{t.me.name}}</strong>
                 <small>QQ {{ownQQ}} · 群名片与头像已同步</small>
               </div>
@@ -196,7 +196,7 @@ onMounted(()=>{
             </template>
             <template v-else-if="panel==='bots'">
               <div v-for="b in bots" :key="b.id" class="row">
-                <span class="avatar" :style="avatarStyle(b.avatar)"/><strong>{{b.name}}</strong><span class="value">{{fmt(b.stack)}}</span>
+                <Avatar :avatar="b.avatar" :score="b.score"/><strong>{{b.name}}</strong><span class="value">{{fmt(b.stack)}}</span>
                 <button class="push" :disabled="b.leaving||!mine" @click="send('removeBot',{id:b.id})">
                   <Minus v-if="!b.leaving" :size="16"/>{{b.leaving?'本手后离座':'移除'}}
                 </button>
@@ -205,7 +205,7 @@ onMounted(()=>{
               <button class="wide primary" :disabled="!canAdd" @click="addBot"><Plus/>添加陪练</button>
             </template>
             <template v-else-if="panel==='settings'">
-              <button class="row full" @click="open('profile')"><Avatar :avatar="t.me.avatar" :photo="t.me.photo"/><b class="clip-name">{{t.me.name}}</b><ChevronRight/></button>
+              <button class="row full" @click="open('profile')"><Avatar :avatar="t.me.avatar" :photo="t.me.photo" :score="t.me.score"/><b class="clip-name">{{t.me.name}}</b><ChevronRight/></button>
               <button class="row full" :disabled="!!mine?.active" @click="switchPlayer"><Users/>{{t.me.member?'切换账号':'使用 QQ 号入桌'}}<ChevronRight/></button>
               <div class="row"><span>游戏音效</span><button class="toggle" :class="{on:sound}" @click="toggleSound" aria-label="游戏音效" role="switch" :aria-checked="sound"/></div>
               <div class="row"><span>牌桌动画</span><button class="toggle" :class="{on:motion}" @click="toggleMotion" aria-label="牌桌动画" role="switch" :aria-checked="motion"/></div>
@@ -226,7 +226,7 @@ onMounted(()=>{
             <template v-else-if="panel==='ranking'">
               <div class="blank" v-if="!ranking.length"><Trophy/>打完第一手后查看排名</div>
               <div v-for="(p,i) in ranking" :key="p.id" class="row">
-                <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo"/><b class="clip-name">{{p.name}}</b>
+                <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo" :score="p.score"/><b class="clip-name">{{p.name}}</b>
                 <small>{{p.hands}} 场</small><strong class="push" :class="p.score>0?'plus':''">{{signed(p.score)}}</strong>
               </div>
               <p class="hint">按已结算的净积分排序，补充筹码不计入排名。</p>

@@ -196,7 +196,8 @@ function fold(el:Element, done:()=>void) {
             <span v-if="displayed(p).streak>=3" class="flames" :title="`${displayed(p).streak} 连胜`">
               <i v-for="n in 9" :key="n" :style="{'--n':n}"/>
             </span>
-            <Avatar :avatar="p.avatar" :photo="p.photo"/>
+            <Avatar :key="p.id" :avatar="p.avatar" :photo="p.photo"
+              :score="displayed(p).score" :settling="celebrating"/>
             <b v-if="p.dealer" class="dealer">D</b>
             <b v-if="p.bot" class="bot"><Bot :size="14"/></b>
           </div>
