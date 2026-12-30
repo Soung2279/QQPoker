@@ -2,7 +2,7 @@ import { computed, ref, shallowRef } from 'vue'
 
 export interface Player {
   id: number; name: string; avatar: number; stack: number; score: number
-  hands: number; wins: number; average: number; rate: number; bot: boolean; member: boolean; photo: string|null
+  hands: number; wins: number; average?: number|null; rate: number; bot: boolean; member: boolean; photo: string|null
 }
 export interface ChatLine { id: number; photo: string|null; text: string; name: string; time: number }
 export type Tier = 'low' | 'medium' | 'high' | 'special'
@@ -50,7 +50,10 @@ export const cooldown = computed(()=>reactionReadyAt.value > now.value ? 1 : 0)
 export const remaining = computed(() => Math.max(0, (table.value?.deadline || 0) - now.value))
 export const seconds = computed(() => Math.ceil(remaining.value))
 export const fmt = (v: number) => v.toLocaleString('en-US')
-export const averageScore = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2)
+export function averageScore(v?: number|null) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—'
+  return (v > 0 ? '+' : '') + v.toFixed(2)
+}
 export const signed = (v: number) => (v > 0 ? '+' : '') + fmt(v)
 export const avatarStyle = (i: number) => ({ backgroundPosition: `${i%3*50}% ${Math.floor(i/3)*50}%` })
 export const sound = ref(localStorage.getItem('qqpoker.sound') !== 'off')

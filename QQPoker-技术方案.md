@@ -97,7 +97,7 @@
 
 `results.invested` 来自 PokerKit 的各轮 `BetCollection`，扣除退回的超额下注。其余人全弃时单独计入最后赢家已被对手覆盖的下注。升级时用本机旧牌谱回放一次补齐该字段。首次升级根据历史结果和 `summary.board` 重算场次、胜场与累计回报率，不重复结算。至少发出三张公共牌的已结算手计一场，按每场 `100 × invested / delta` 取算术平均，`delta=0` 时该场以 0% 计入分母。翻牌前结束仍记净分与筹码。
 
-场均收益与场次使用相同的翻牌条件。首次添加 `players.counted_score` 时按玩家汇总重置前后全部计场的 `results.delta`，保留已有的 `rate_sum` 和 `rate_base`。新增统计列后在同一事务内重建 `player_profiles` 视图。每手结算在同一事务内更新累计值与场次，提交后同步内存，随牌桌快照刷新。网页和 QQ 战绩的 `average` 取 `counted_score / hands`，零场返回 0，仅展示时保留两位小数。打赏只影响余额和总分。
+场均收益与场次使用相同的翻牌条件。首次添加 `players.counted_score` 时按玩家汇总重置前后全部计场的 `results.delta`，保留已有的 `rate_sum` 和 `rate_base`。新增统计列后在同一事务内重建 `player_profiles` 视图。每手结算在同一事务内更新累计值与场次，提交后同步内存，随牌桌快照刷新。网页和 QQ 战绩的 `average` 取 `counted_score / hands`，零场返回 0，仅展示时保留两位小数。网页兼容缺少 `average` 的旧版快照，玩家简介和个人资料将缺失或无效的场均收益显示为「—」，头像互动仍可使用。打赏只影响余额和总分。
 
 `player_profiles(qq,name,hands,score,rate,average)` 包含未登录群员，零场平均值为 0。再次同步只更新名字、补齐新成员，保留退群成员已有档案，入桌另行实时校验。
 
