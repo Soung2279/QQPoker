@@ -35,6 +35,7 @@ class Player:
     qq: str | None = field(default=None, repr=False)
     photo: str | None = field(default=None, init=False)
     rate_sum: float = field(default=0.0, init=False)
+    rate_base: int = field(default=0, init=False)
 
     @property
     def bot(self):
@@ -45,10 +46,11 @@ class Player:
         return max(0, self.score + TIP_ALLOWANCE)
 
     def profile(self):
+        rated = self.hands - self.rate_base
         return dict(id=self.id, name=self.name, avatar=self.avatar, bot=self.bot,
                     member=self.qq is not None, photo=self.photo,
                     stack=self.stack, score=self.score, hands=self.hands, wins=self.wins,
-                    rate=self.rate_sum / self.hands if self.hands else 0.0)
+                    rate=self.rate_sum / rated if rated > 0 else 0.0)
 
 
 class Store:
@@ -110,9 +112,12 @@ class Store:
                         FROM results r JOIN hands h ON r.hand=h.id
                         WHERE r.player=p.id AND json_array_length(h.summary,'$.board')>=3
                     )""")
+            if not any(row["name"] == "rate_base" for row in db.execute("PRAGMA table_info(players)")):
+                db.execute("ALTER TABLE players ADD COLUMN rate_base INTEGER NOT NULL DEFAULT 0")
+                db.execute("DROP VIEW IF EXISTS player_profiles")
             db.execute("""
                 CREATE VIEW IF NOT EXISTS player_profiles AS
-                SELECT qq,name,hands,score,coalesce(rate_sum / nullif(hands,0),0.0) AS rate
+                SELECT qq,name,hands,score,coalesce(rate_sum / nullif(hands-rate_base,0),0.0) AS rate
                 FROM players WHERE qq IS NOT NULL""")
 
     def find(self, token):
@@ -170,6 +175,7 @@ class Store:
         p = Player(**{key: row[key] for key, f in Player.__dataclass_fields__.items() if f.init})
         p.stack -= row["debt"]
         p.rate_sum = row["rate_sum"]
+        p.rate_base = row["rate_base"]
         if p.qq and self.photos:
             p.photo = self.photos.url(p.qq)
         return p
