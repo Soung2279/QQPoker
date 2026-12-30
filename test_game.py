@@ -1,0 +1,263 @@
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from pokerkit import HandHistory
+
+from server import make_app
+from store import Store
+from table import Table
+
+
+class TableTest(unittest.TestCase):
+    def setUp(self):
+        self.store = Store(Path(":memory:"))
+        self.addCleanup(self.store.db.close)
+        self.table = Table(self.store)
+
+    def add(self):
+        p, _ = self.store.login(None)
+        return self.table.connect(p)
+
+    def test_side_pots_replay_and_record_privacy(self):
+        t = self.table
+        a, b, c = self.add(), self.add(), self.add()
+        a.stack, b.stack, c.stack = 200, 50, 100
+        t.start()
+        h = t.hand
+        self.assertEqual(h.actor, a)
+        t.act("raise", 200)
+        t.act("call")
+        t.act("call")
+        totals = [sum(w["amount"] for w in h.summary["awards"] if w["pool"] == i) for i in [0, 1]]
+        self.assertEqual(totals, [150, 100])
+        self.assertEqual({r["id"]: r["invested"] for r in h.summary["results"]},
+                         {a.id: 100, b.id: 50, c.id: 100})
+        self.assertEqual(sum(p.stack for p in (a, b, c)), 350)
+        phh, = self.store.db.execute("SELECT private_phh FROM hands").fetchone()
+        self.assertEqual(list(HandHistory.loads(phh))[-1].stacks, h.state.stacks)
+        self.assertNotIn("private_phh", self.store.history(a.id)[0])
+        t.finish()
+        if t.hand:
+            self.assertNotEqual(t.hand.dealer, a)
+
+    def test_queue_timeout_and_late_join(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        more = [self.add() for _ in range(8)]
+        self.assertEqual(t.view(more[-1])["queue"], 1)
+        self.assertTrue(all(s.get("cards") in (None, ["?", "?"]) for s in t.view(more[-1])["seats"]))
+        t.leave(more[0])
+        self.assertIn(more[-1], t.people())
+        self.assertNotIn(more[-1], t.hand.players)
+        t.deadline = 1
+        t.tick()
+        self.assertEqual(t.view(a)["phase"], "result")
+        self.assertEqual(self.store.history(a.id)[0]["delta"], -5)
+        self.assertTrue(all(not r["cards"] for r in self.store.history(b.id)[0]["results"]))
+        t.finish()
+        self.assertEqual(len(t.hand.players), 9)
+        self.assertIn(more[-1], t.hand.players)
+        while t.hand.actor:
+            t.act("call")
+        self.assertEqual(sum(p.score for p in t.people()), 0)
+
+    def test_rejected_action_keeps_turn(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        cmd = dict(type="move", hand=1, version=1, move="raise", amount=20)
+        with self.assertRaises(ValueError):
+            t.command(b, cmd)
+        with self.assertRaises(ValueError):
+            t.command(a, dict(cmd, amount=11))
+        t.command(a, cmd)
+        t.act("call")
+        t.act("call")
+        self.assertEqual(t.hand.actor, a)
+        with self.assertRaises(ValueError):
+            t.command(a, cmd)
+        t.deadline = 1
+        t.tick()
+        self.assertEqual(t.hand.street, "转牌")
+
+    def test_auto_folds_across_blinds_then_returns_with_current_cards(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        t.disconnect(b)
+        t.offline[b.id] -= 13
+        t.act("call")
+        self.assertLess(t.action_deadline() - time.time(), 1)
+        for loss in [10, 15, 25]:
+            self.assertIs(t.hand.actor, b)
+            t.auto_after = 1
+            self.assertTrue(t.tick())
+            self.assertIn(b.id, t.hand.folded)
+            self.assertEqual((b.stack, b.score, a.score), (1000-loss, -loss, loss))
+            t.finish()
+            if t.hand.actor is a:
+                t.act("call")
+        self.assertEqual(len(self.store.history(b.id)), 3)
+        self.assertEqual(b.hands, 0)
+        self.assertIs(t.connect(b), b)
+        self.assertIs(t.hand.actor, b)
+        own = next(s for s in t.view(b)["seats"] if s and s["id"] == b.id)
+        self.assertEqual(own["cards"], t.hand.cards[b.id])
+        self.assertGreater(t.action_deadline() - time.time(), 24)
+        self.assertTrue(t.view(b)["legal"])
+        t.act("call")
+        self.assertIs(t.hand.actor, a)
+
+    def test_all_disconnected_freezes_clock_and_explicit_leave_releases_seat(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        with patch("table.time.time", return_value=100) as clock:
+            t.start()
+            original = t.deadline
+            t.disconnect(a)
+            self.assertEqual(t.action_deadline(), 112)
+            clock.return_value = 103
+            t.connect(a)
+            self.assertEqual(t.action_deadline(), original)
+            t.disconnect(a)
+            t.disconnect(b)
+            clock.return_value = 703
+            self.assertFalse(t.tick())
+            self.assertTrue(t.view(a)["paused"])
+            t.connect(a)
+            self.assertEqual(t.action_deadline(), original + 600)
+            self.assertEqual(t.hand.version, 1)
+            t.command(a, dict(type="leave"))
+            t.act("fold")
+            t.finish()
+            self.assertIsNone(t.hand)
+            self.assertEqual(t.deadline, 0)
+            self.assertNotIn(a, t.seats)
+            self.assertIn(b, t.seats)
+
+    def test_reconnect_after_flop_uses_latest_progress_and_committed_profile(self):
+        t = self.table
+        player, token = self.store.login_qq("12345678", "群友")
+        a = t.connect(player)
+        b = self.add()
+        t.start()
+        cards = t.hand.cards[a.id].copy()
+        t.act("call")
+        t.disconnect(a)
+        t.act("call")
+        t.act("raise", 35)
+        current = t.view(t.connect(self.store.find(token)))
+        self.assertEqual((current["street"], len(current["board"]), current["legal"]["call"]),
+                         ("翻牌", 3, 35))
+        self.assertEqual(current["seats"][0]["cards"], cards)
+        self.assertEqual(current["actor"], a.id)
+        self.assertEqual(current["version"], 4)
+        t.command(a, dict(type="move", hand=current["hand"], version=current["version"], move="fold"))
+        self.assertEqual(t.view(a)["me"], self.store.find(token).profile())
+        self.assertEqual((a.hands, a.score, a.profile()["rate"]), (1, -10, -100))
+        self.assertEqual((b.hands, b.score, b.profile()["rate"]), (1, 10, 100))
+
+    def test_away_does_not_restore_folded_cards_or_change_all_in(self):
+        t = self.table
+        a, b, c = self.add(), self.add(), self.add()
+        t.start()
+        t.command(a, dict(type="away"))
+        self.assertIsNone(t.view(a)["legal"])
+        with self.assertRaises(ValueError):
+            t.command(a, dict(type="move", hand=1, version=1, move="call"))
+        t.auto_after = 1
+        t.tick()
+        t.command(a, dict(type="resume"))
+        self.assertIn(a.id, t.hand.folded)
+        self.assertEqual(t.view(a)["seats"][0]["cards"], t.hand.cards[a.id])
+        self.assertFalse(t.view(b)["seats"][0]["cards"])
+        self.assertIsNone(t.view(a)["legal"])
+        t.act("raise", 1000)
+        t.disconnect(b)
+        t.act("call")
+        self.assertNotIn(b.id, t.hand.folded)
+        self.assertEqual(len(t.hand.board), 5)
+        self.assertEqual((a.hands, b.hands, c.hands), (1, 1, 1))
+        self.assertEqual(a.profile()["rate"], 0)
+        self.assertEqual(sum(p.score for p in (a,b,c)), 0)
+
+    def test_reaction_limits_survive_a_rejoin(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        data = dict(target=b.id, item="egg")
+        for invalid in (dict(data, target=a.id), dict(data, target=33),
+                        dict(data, target=float(b.id)), dict(data, item="other")):
+            with self.assertRaises(ValueError):
+                t.react(a, invalid)
+        with patch("table.time") as clock:
+            clock.monotonic.return_value = 1
+            t.react(a, data)
+            t.disconnect(a)
+            t.connect(a)
+            clock.monotonic.return_value = 3.999
+            with self.assertRaisesRegex(ValueError, "冷却"):
+                t.react(a, dict(data, item="tomato"))
+            t.react(b, dict(target=a.id, item="flower"))
+            clock.monotonic.return_value = 4
+            t.react(a, data)
+        t.disconnect(b)
+        with self.assertRaisesRegex(ValueError, "在座"):
+            t.react(a, data)
+
+
+def read_until(ws, test):
+    for _ in range(15):
+        msg = ws.receive_json()
+        if test(msg):
+            return msg
+    raise AssertionError("snapshot missing")
+
+
+class WebSocketTest(unittest.TestCase):
+    def test_two_sessions_reconnect_and_reopen_database(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "game.sqlite3"
+            app = make_app(db)
+            with TestClient(app) as client, client.websocket_connect("/ws") as b:
+                with client.websocket_connect("/ws") as a:
+                    a.send_json(dict(type="hello"))
+                    token = a.receive_json()["token"]
+                    me = a.receive_json()["me"]["id"]
+                    b.send_json(dict(type="hello"))
+                    b.receive_json()
+                    first = read_until(a, lambda s: s["phase"] == "play")
+                    other = read_until(b, lambda s: s["phase"] == "play")
+                    own = first["seats"][0]["cards"]
+                    self.assertEqual(other["seats"][0]["cards"], ["?", "?"])
+                    self.assertEqual(first["actor"], me)
+                    target = other["me"]["id"]
+                    a.send_json(dict(type="reaction", target=target, item="flower", sender=target))
+                    event = a.receive_json()
+                    self.assertEqual(event, b.receive_json())
+                    self.assertEqual((event["type"], event["sender"], event["target"], event["item"]),
+                                     ("reaction", me, target, "flower"))
+                with client.websocket_connect("/ws") as rejoined:
+                    rejoined.send_json(dict(type="hello", token=token))
+                    rejoined.receive_json()
+                    new = rejoined.receive_json()
+                    self.assertEqual(own, new["seats"][0]["cards"])
+                    self.assertEqual(new["deadline"], first["deadline"])
+                    self.assertGreater(new["reactionReadyAt"], new["now"])
+                    rejoined.send_json(dict(type="reaction", target=target, item="egg"))
+                    self.assertIn("冷却", rejoined.receive_json()["message"])
+                    rejoined.send_json(dict(type="move", hand=1, version=1, move="fold"))
+                    read_until(b, lambda s: s["phase"] == "result")
+                    b.send_json(dict(type="history"))
+                    history = read_until(b, lambda s: s["type"] == "history")
+                    self.assertNotEqual(history["items"][0]["mine"], own)
+            with TestClient(make_app(db)) as c, c.websocket_connect("/ws") as ws:
+                ws.send_json(dict(type="hello", token=token))
+                ws.receive_json()
+                profile = ws.receive_json()["me"]
+                self.assertEqual((profile["id"], profile["score"], profile["stack"]), (me, -5, 995))

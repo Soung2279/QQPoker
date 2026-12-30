@@ -1,0 +1,202 @@
+"""Private, local identities and atomic hand settlement."""
+
+import hashlib
+import json
+import secrets
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from astrbot_plugin_qqpoker.records import round_stats
+from hand import replay_investments
+
+BUY_IN = 1000
+NAMES = ("阿柴", "赤狐", "小麦", "大熊", "夜枭", "阿灰", "团子", "阿狸", "栗子")
+
+
+@dataclass
+class Player:
+    id: int
+    name: str
+    avatar: int
+    stack: int = BUY_IN
+    score: int = 0
+    hands: int = 0
+    wins: int = 0
+    qq: str | None = field(default=None, repr=False)
+    photo: str | None = field(default=None, init=False)
+    rate_sum: float = field(default=0.0, init=False)
+
+    @property
+    def bot(self):
+        return self.id < 0
+
+    def profile(self):
+        return dict(id=self.id, name=self.name, avatar=self.avatar, bot=self.bot,
+                    member=self.qq is not None, photo=self.photo,
+                    stack=self.stack, score=self.score, hands=self.hands, wins=self.wins,
+                    rate=self.rate_sum / self.hands if self.hands else 0.0)
+
+
+class Store:
+    def __init__(self, path: Path, photos=None):
+        self.photos = photos
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS players(
+                id INTEGER PRIMARY KEY, identity TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+                avatar INTEGER NOT NULL, stack INTEGER NOT NULL CHECK(stack >= 0),
+                score INTEGER DEFAULT 0, hands INTEGER DEFAULT 0, wins INTEGER DEFAULT 0,
+                rate_sum REAL NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS hands(
+                id INTEGER PRIMARY KEY, ended TEXT DEFAULT CURRENT_TIMESTAMP,
+                summary TEXT NOT NULL, private_phh TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS results(
+                hand INTEGER, player INTEGER, cards TEXT, delta INTEGER, ending INTEGER,
+                invested INTEGER NOT NULL CHECK(invested >= 0),
+                PRIMARY KEY(hand,player)
+            );
+            CREATE INDEX IF NOT EXISTS by_player ON results(player,hand);
+            CREATE TABLE IF NOT EXISTS credits(
+                player INTEGER, amount INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        with self.db as db:
+            db.execute("BEGIN")
+            if not any(row["name"] == "qq" for row in db.execute("PRAGMA table_info(players)")):
+                db.execute("ALTER TABLE players ADD COLUMN qq TEXT")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS by_qq ON players(qq) WHERE qq IS NOT NULL")
+            if not any(row["name"] == "invested" for row in db.execute("PRAGMA table_info(results)")):
+                db.execute("ALTER TABLE results ADD COLUMN invested INTEGER NOT NULL DEFAULT 0 CHECK(invested >= 0)")
+                for row in db.execute("SELECT id,summary,private_phh FROM hands"):
+                    players = json.loads(row["summary"])["results"]
+                    amounts = replay_investments(row["private_phh"])
+                    db.executemany("UPDATE results SET invested=? WHERE hand=? AND player=?",
+                                   ((amount, row["id"], p["id"]) for p, amount in
+                                    zip(players, amounts, strict=True) if p["id"] > 0))
+            if not any(row["name"] == "rate_sum" for row in db.execute("PRAGMA table_info(players)")):
+                db.execute("ALTER TABLE players ADD COLUMN rate_sum REAL NOT NULL DEFAULT 0")
+                # Only reclassify existing results. Never replay a payout or a credit.
+                db.execute("""
+                    UPDATE players AS p SET (hands,wins,rate_sum) = (
+                        SELECT count(*), coalesce(sum(r.delta>0),0),
+                               total(CASE WHEN r.delta=0 THEN 0.0 ELSE 100.0*r.invested/r.delta END)
+                        FROM results r JOIN hands h ON r.hand=h.id
+                        WHERE r.player=p.id AND json_array_length(h.summary,'$.board')>=3
+                    )""")
+            db.execute("""
+                CREATE VIEW IF NOT EXISTS player_profiles AS
+                SELECT qq,name,hands,score,coalesce(rate_sum / nullif(hands,0),0.0) AS rate
+                FROM players WHERE qq IS NOT NULL""")
+
+    def find(self, token):
+        if not isinstance(token, str) or len(token) != 43:
+            return None
+        row = self.db.execute("SELECT * FROM players WHERE identity=?",
+                              (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+        return self._player(row) if row else None
+
+    def login(self, token):
+        existing = self.find(token)
+        if existing:
+            return existing, token
+        with self.db as db:
+            token = secrets.token_urlsafe(32)
+            key = hashlib.sha256(token.encode()).hexdigest()
+            uid = db.execute("INSERT INTO players(identity,name,avatar,stack) VALUES(?,'',0,?)",
+                             (key, BUY_IN)).lastrowid
+            avatar = (uid - 1) % len(NAMES)
+            name = NAMES[avatar] + (str(uid) if uid > len(NAMES) else "")
+            db.execute("UPDATE players SET name=?,avatar=? WHERE id=?", (name, avatar, uid))
+            db.execute("INSERT INTO credits(player,amount) VALUES(?,?)", (uid, BUY_IN))
+        return Player(uid, name, avatar), token
+
+    def _new_member(self, qq, name, identity):
+        uid = self.db.execute("""INSERT INTO players(identity,name,avatar,stack,qq)
+                                 VALUES(?,?,?,?,?)""",
+                              (identity, name, int(qq) % len(NAMES), BUY_IN, qq)).lastrowid
+        self.db.execute("INSERT INTO credits(player,amount) VALUES(?,?)", (uid, BUY_IN))
+
+    def sync_roster(self, names):
+        """Reconcile profiles without changing sessions, balances or departed members."""
+        with self.db as db:
+            existing = dict(db.execute("SELECT qq,name FROM players WHERE qq IS NOT NULL"))
+            for qq, name in names.items():
+                if qq not in existing:
+                    # Not a session digest: no browser can sign in with this placeholder.
+                    self._new_member(qq, name, "pending:" + secrets.token_hex(16))
+                elif existing[qq] != name:
+                    db.execute("UPDATE players SET name=? WHERE qq=?", (name, qq))
+
+    def login_qq(self, qq, name):
+        """One permanent account per group member, independent of browser tokens."""
+        token = secrets.token_urlsafe(32)
+        key = hashlib.sha256(token.encode()).hexdigest()
+        with self.db as db:
+            row = db.execute("SELECT id FROM players WHERE qq=?", (qq,)).fetchone()
+            if row:
+                db.execute("UPDATE players SET identity=?,name=? WHERE qq=?", (key, name, qq))
+            else:
+                self._new_member(qq, name, key)
+        return self.find(token), token
+
+    def _player(self, row):
+        p = Player(**{key: row[key] for key, f in Player.__dataclass_fields__.items() if f.init})
+        p.rate_sum = row["rate_sum"]
+        if p.qq and self.photos:
+            p.photo = self.photos.url(p.qq)
+        return p
+
+    def sync_member(self, player, name):
+        if player.name != name:
+            self.edit(player, name, player.avatar)
+        if self.photos:
+            player.photo = self.photos.url(player.qq, refresh=True)
+
+    def edit(self, player, name, avatar):
+        with self.db as db:
+            db.execute("UPDATE players SET name=?,avatar=? WHERE id=?", (name, avatar, player.id))
+        player.name, player.avatar = name, avatar
+
+    def refill(self, player):
+        with self.db as db:
+            db.execute("UPDATE players SET stack=? WHERE id=? AND stack=0", (BUY_IN, player.id))
+            db.execute("INSERT INTO credits(player,amount) VALUES(?,?)", (player.id, BUY_IN))
+        player.stack = BUY_IN
+
+    def last_hand(self):
+        return self.db.execute("SELECT coalesce(max(id),0) FROM hands").fetchone()[0]
+
+    def save(self, summary, phh, cards):
+        with self.db as db:
+            db.execute("INSERT INTO hands(id,summary,private_phh) VALUES(?,?,?)",
+                       (summary["hand"], json.dumps(summary, ensure_ascii=False), phh))
+            for seat in summary["results"]:
+                pid, delta, stack = seat["id"], seat["delta"], seat["stack"]
+                if pid < 0:
+                    continue
+                db.execute("""INSERT INTO results(hand,player,cards,delta,ending,invested)
+                              VALUES(?,?,?,?,?,?)""",
+                           (summary["hand"], pid, json.dumps(cards[pid]), delta, stack, seat["invested"]))
+                hands, wins, rate = round_stats(summary, seat)
+                db.execute("""UPDATE players SET stack=?, score=score+?, hands=hands+?,
+                              wins=wins+?, rate_sum=rate_sum+? WHERE id=?""",
+                           (stack, delta, hands, wins, rate, pid))
+
+    def history(self, pid):
+        rows = self.db.execute("""
+            SELECT h.ended,h.summary,r.cards,r.delta FROM results r JOIN hands h ON h.id=r.hand
+            WHERE r.player=? ORDER BY h.id DESC LIMIT 40""", (pid,))
+        return [dict(**json.loads(r["summary"]), date=r["ended"].replace(" ", "T")+"Z",
+                     mine=json.loads(r["cards"]), delta=r["delta"]) for r in rows]
+
+    def ranking(self):
+        rows = self.db.execute("""SELECT * FROM players p
+                               WHERE EXISTS (SELECT 1 FROM results r WHERE r.player=p.id)
+                               ORDER BY score DESC, wins DESC,id LIMIT 50""")
+        return [self._player(r).profile() for r in rows]

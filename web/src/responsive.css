@@ -1,0 +1,124 @@
+@media (max-width:1110px){
+  .app header nav button span,.app .connection,.app nav .divider{display:none}
+  .app .poker-table{width:79vw}
+  .app .info .number{display:none}
+  .app nav{gap:22px}
+}
+@media (max-width:900px){
+  .app .info span{padding:0 12px}
+  .playing footer .feed .last,.playing footer .feed .divider{display:none}
+  .app .poker-table{width:81vw}
+  .player-info strong>span{max-width:4em}
+}
+@media (max-width:760px), (max-aspect-ratio: 10/11){
+  .app.app{--bar:60px;--foot:66px;--pad:16px;min-height:600px}
+  .app.app:before{background-size:195% 106%;background-position:13% 40%}
+  .app .brand{gap:6px}
+  .app .brand img{width:33px;height:33px}
+  .app .brand strong{font-size:21px}
+  .app nav{gap:17px}
+  .app .info{top:calc(100% + 11px);z-index:1}
+  .app .info b{font-size:14px}
+  .app .info span{font-size:13px;gap:7px}
+  .app .arena{padding-top:33px}
+  .app .poker-table{--rim:clamp(12px,2vw,18px);width:min(82vw,480px);height:min(79%,805px);--card:min(9.3vw,56px);--gap:min(.93vw,6px);
+    --scale:min(.16vw,.92px)}
+  .app .rail{box-shadow:0 -1px #98a7bf,0 0 0 2px #001127,0 8px #122740,0 11px #000e1f,0 19px 33px #000b20bf}
+  .app .felt{box-shadow:0 0 0 1px #0a191e,0 0 0 2.5px #d8ad69,0 0 0 4px #061324,inset 0 2px 15px #041921cc}
+  .app .line{inset:calc(var(--rim) * .94)}
+  .app .table-center{top:49.5%}
+  .app .table-center h1{font-size:clamp(19px,5.25vw,26px)}
+  .app .table-center p{font-size:13px;margin:6px 0 17px}
+  .app .splash{font-size:min(.185vw,.092vh,.95px)}
+  .app .lobby-actions{gap:10px}
+  .app .lobby-actions button{min-width:min(28vw,132px);font-size:14px;padding:0 11px;gap:5px;min-height:42px}
+  .app .lobby-actions button svg{width:17px}
+  .app .seat{--face:clamp(38px,9.4vw,54px);--ly:calc(var(--face)*1.45)}
+  .app .hero{--face:clamp(54px,13vw,70px);--ly:calc(.78 * var(--face));--py:calc(-1.03 * var(--face))}
+  .app .hero .player-info{padding-right:15px;padding-left:10px}
+  .app .s0{--y:100%;--wx:calc(-1.6 * var(--face))}
+  .app .s1,.app .s8{--y:81%;--wy:calc(-1.55 * var(--face));--wx:calc(1.05 * var(--face))}
+  .app .s1,.app .s3{--x:7%}
+  .app .s8,.app .s6{--x:93%;--wx:calc(-1.05 * var(--face))}
+  .app .s2,.app .s7{--y:50%;--wy:calc(1.46 * var(--face))}
+  .app .s2{--wx:calc(1.56 * var(--face))}
+  .app .s7{--wx:calc(-1.56 * var(--face))}
+  .app .s2{--x:1%}.app .s7{--x:99%}
+  .app .s3,.app .s6{--y:20%;--wy:calc(1.9 * var(--face))}
+  .app .s4,.app .s5{--y:1%;--wy:calc(2.18 * var(--face))}
+  .app .s4{--x:30%}.app .s5{--x:70%}
+  .app .seat .empty{width:clamp(37px,10.8vw,58px)}
+  .app .other .player{flex-direction:column;gap:1px;border-radius:20px;height:auto;min-width:0;border:0;box-shadow:none;background:none}
+  .app .other .portrait{margin:0}
+  .app .other .player-info{gap:1px;background:#0c2139fa;border-radius:8px;border:1px solid #527084;
+    padding:3px 4px;min-width:56px;position:relative;margin-top:-6px;line-height:1.13}
+  .app .other .player-info strong,.app .other .player-info b{font-size:11px;gap:4px;justify-content:center}
+  .app .other .player-info strong span{max-width:4.5em}
+  .app .other .pocket{--card:min(6.2vw,33px);--py:calc(-.98 * var(--face))}
+  .app .other .pocket:has(.concealed){--py:calc(-.86 * var(--face))}
+  .app .playing-card.back{border-width:1px}
+  .app .seat-label,.app .wager{font-size:10px;padding:2px 6px}
+  .app .other .timer{font-size:10px;height:17px;right:-4px}
+  .app .bot,.app .dealer{width:17px;height:17px;font-size:10px;z-index:1}
+  .app .board{gap:10px}
+  .app .pot,.app .payout{font-size:13px;gap:6px;padding:4px 10px}
+  .app .pot b{font-size:15px}
+  .app .street{font-size:12px}
+  .app footer{gap:10px}
+  .app .tools{gap:16px}
+  .app .feed{gap:4px}
+  .app .feed .divider,.app .feed .last,.app .feed>svg:last-child{display:none}
+  .app .feed,.app .tools button{font-size:13px;gap:6px}
+  .app .tools button svg,.app .feed>svg:first-child{width:17px;height:17px}
+  .playing .feed strong{display:none}
+  .app .decisions{flex:1;gap:7px}
+  .app .decisions>button{min-width:0;flex:1;padding:0 7px;gap:5px;min-height:42px;font-size:14px}
+  .app .decisions>button.primary{flex:1.2}
+  .app .raise-box{right:-6px}
+  .app .turn-message{max-width:78vw;font-size:14px}
+}
+@media (max-width:760px) and (max-height:730px){
+  .app.app{--bar:48px;--foot:57px}
+  .app .poker-table{height:78%}
+  .app .splash{font-size:.08vh}
+  .app .table-center p{margin:4px 0 8px}
+  .app .hero .pocket{--card:42px;--py:-48px}
+  .app .s4,.app .s5{--y:5%}
+  .app .s0{--y:98%}
+  .app .s3,.app .s6{--y:23%}
+  .app .s1,.app .s8{--y:77%}
+  .app .s1,.app .s3{--wx:calc(1.3 * var(--face))}
+  .app .s8,.app .s6{--wx:calc(-1.3 * var(--face))}
+  .app .s1,.app .s8{--wy:calc(-1.21 * var(--face))}
+  .app .s3,.app .s6{--wy:calc(1.28 * var(--face))}
+  .app .other{--face:34px;--ly:43px}
+  .app .other .player-info{padding:2px 3px}
+  .app .other .player-info strong,.app .other .player-info b{font-size:10px}
+  .app .s2,.app .s7{--wy:calc(1.42 * var(--face))}
+  .app .s4,.app .s5{--wy:calc(1.9 * var(--face))}
+  .app .s0{--wy:-48px;--wx:-76px}
+  .app .board{gap:7px}
+  .app .s1 .pocket,.app .s8 .pocket,.app .s2 .pocket,.app .s7 .pocket{--py:-26px}
+}
+@media(max-width:375px){
+  .app .scroll{padding:12px 14px 20px}
+  .app .tools{gap:11px}
+  .app .tools button svg{display:none}
+  .app .lobby-actions button{padding:0 8px;font-size:13px}
+}
+@media (min-width:761px) and (max-aspect-ratio: 3/2) and (min-aspect-ratio: 10/11){
+  .app .poker-table{height:49vw}
+  .app .splash{font-size:min(.105vw,1.2px)}
+  .app .hero{--face:6.4vw}
+  .app .hero .pocket{--card:5.7vw}
+}
+@media (min-width:761px) and (max-height:650px) {
+  .app.app{--bar:48px;--foot:58px}
+  .app .splash{font-size:.123vh;margin-bottom:4px}
+  .app .table-center p{margin:3px 0 9px}
+  .app .lobby-actions button{min-height:40px}
+  .app .poker-table{--card:7.9vh}
+  .app .seat{--face:8.3vh}
+  .app .hero{--face:9.8vh}
+  .app .hero .pocket{--card:8.6vh}
+}

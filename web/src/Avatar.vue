@@ -1,0 +1,20 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { avatarStyle } from './game'
+
+defineProps<{ photo?: string|null; avatar?: number }>()
+const failed = ref('')
+</script>
+
+<template>
+  <span class="avatar" :style="avatarStyle(avatar ?? 0)">
+    <img v-if="photo && failed!==photo" :key="photo" :src="photo" alt=""
+      @error="failed=($event.target as HTMLImageElement).getAttribute('src') ?? ''"/>
+  </span>
+</template>
+
+<style scoped>
+.avatar{position:relative;overflow:hidden}
+.avatar:has(img){background-image:none}
+.avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+</style>

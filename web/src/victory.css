@@ -1,0 +1,38 @@
+.victory-fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+.poker-table[data-tier]{--aura:#ffce66;--tint:#674219;--ink:#fff0b0}
+.poker-table[data-tier=medium]{--aura:#ffb332;--tint:#a45214;--ink:#ffe092}
+.poker-table[data-tier=high]{--aura:#ff8353;--tint:#932d30;--ink:#ffe4aa}
+.poker-table[data-tier=special]{--aura:#c691ff;--tint:#6735aa;--ink:#ffe6a7}
+.poker-table .payout{max-width:min(47vw,630px);position:relative;isolation:isolate;line-height:1.45;
+  animation:prize-up .56s cubic-bezier(.19,.96,.34,1.32) both}
+.payout strong{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.payout svg{flex:none}
+.poker-table[data-tier] .payout{color:var(--ink);border-color:var(--ink);
+  background:linear-gradient(120deg,#0a2032 2%,var(--tint) 55%,#071e32);
+  box-shadow:inset 0 0 9px #fff5c335,0 4px 10px #061e2c77,0 0 16px color-mix(in srgb,var(--aura) 45%,transparent)}
+.poker-table[data-tier] .payout b{font-size:1.1em;font-variant-numeric:tabular-nums;color:#fff}
+.poker-table[data-tier] .payout:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(115deg,transparent 39%,#fff9dc50 47%,#ffffeb87 50%,transparent 61%) 100% 50%/270% 100%;
+  animation:prize-shine 1.7s ease-in-out 2}
+.poker-table:is([data-tier=medium],[data-tier=high],[data-tier=special]) .payout{font-size:clamp(18px,1.75vw,27px)}
+.poker-table:is([data-tier=high],[data-tier=special]) .payout:before{content:"";position:absolute;inset:-5px;
+  border-radius:inherit;border:1px solid var(--aura);box-shadow:0 0 14px var(--aura);z-index:-1}
+.poker-table[data-tier=special] .payout{background:linear-gradient(115deg,#275688,#583187,#985286,#22578b) 0% 50%/200% 100%;
+  animation:prize-up .64s cubic-bezier(.19,.96,.34,1.32) both,aurora 2s ease-in-out infinite alternate}
+.poker-table[data-tier] .winner .portrait:after{content:"";position:absolute;inset:-3px;border-radius:50%;pointer-events:none;
+  box-shadow:0 0 14px var(--aura),inset 0 0 5px var(--aura);border:2px solid var(--ink);animation:halo 1.32s ease-in-out alternate 3}
+.poker-table[data-tier] .winner .seat-label{animation:prize-up .54s cubic-bezier(.19,.96,.34,1.32) both}
+.poker-table[data-tier] .playing-card.high{animation:chosen .6s ease-out both}
+.poker-table:is([data-tier=high],[data-tier=special]) .felt:after{border-color:var(--ink);
+  box-shadow:inset 0 0 clamp(35px,8vw,100px) var(--aura);animation:rim-rise 3.8s ease-out both}
+@keyframes prize-up{from{opacity:0;scale:.65;translate:0 10px}to{opacity:1;scale:1;translate:0 0}}
+@keyframes prize-shine{0%,12%{background-position:100% 50%}74%,100%{background-position:0 50%}}
+@keyframes aurora{to{background-position:100% 50%}}
+@keyframes rim-rise{0%,100%{opacity:0}13%{opacity:.8}58%{opacity:.45}}
+@keyframes halo{0%{scale:.96;opacity:.7}30%,100%{scale:1.06;opacity:1}}
+@keyframes chosen{0%{top:0}50%{top:-7px;box-shadow:0 0 26px var(--aura)}100%{top:-4px}}
+@media(max-width:760px),(max-aspect-ratio:10/11){
+  .app .poker-table[data-tier] .payout,.app .poker-table .payout{font-size:clamp(11px,3.35vw,16px);
+    max-width:min(66vw,348px);gap:5px;padding:4px 9px}
+  .payout svg{width:15px}
+}
