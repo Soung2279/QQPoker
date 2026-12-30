@@ -11,7 +11,7 @@ import Avatar from './Avatar.vue'
 import GroupChat from './GroupChat.vue'
 import {
   connect, table as t, status, toast, notify, rounds, send, sound, effect, motion,
-  mine, ownQQ, people, ranking, avatarStyle, fmt, signed, independent, changeAccount, chat, listening, remote, invitation, reaction
+  mine, ownQQ, people, ranking, avatarStyle, fmt, signed, averageScore, independent, changeAccount, chat, listening, remote, invitation, reaction
 } from './game'
 
 const panel = ref('')
@@ -179,7 +179,8 @@ onMounted(()=>{
                 <small>QQ {{ownQQ}} · 群名片与头像已同步</small>
               </div>
               <div class="stats">
-                <span>总场数<b>{{fmt(t.me.hands)}}</b></span><span>总得分<b>{{signed(t.me.score)}}</b></span><span>平均回报率<b>{{t.me.rate.toFixed(2)}}%</b></span>
+                <span>总场数<b>{{fmt(t.me.hands)}}</b></span><span>总得分<b>{{signed(t.me.score)}}</b></span>
+                <span>场均收益<b>{{averageScore(t.me.average)}}</b></span><span>平均回报率<b>{{t.me.rate.toFixed(2)}}%</b></span>
               </div>
               <p class="hint">共获胜 {{fmt(t.me.wins)}} 场。翻出公牌并结算计一场，翻牌前结束只计得分。平均回报率按每场投入 ÷ 净得分取平均，零分算 0%。</p>
               <form v-if="!t.me.member" @submit.prevent="edit">

@@ -1,0 +1,105 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0; color: #172944; background: #f3f6fa;
+  font: 14px/1.5 Inter, "Microsoft YaHei UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.wrap { width: min(1040px, 92%); margin: auto }
+header { background: #12243e; color: white }
+.bar, .heading, .tools, .filters, .player, .pages, .actions, .service, .presence {
+  display: flex; align-items: center;
+}
+.bar { height: 70px; gap: 10px }
+.bar strong { font-size: 21px; letter-spacing: -.5px }
+.subtitle { margin-left: 8px; padding-left: 18px; border-left: 1px solid #46566f; color: #d3deed }
+.service { margin-left: auto; font-size: 13px; color: #d3deed }
+.service::before, .presence::before {
+  content: ""; width: 7px; height: 7px; background: #a3afc0; border-radius: 50%; margin-right: 8px;
+}
+.service.online::before { background: #58e0b3; box-shadow: 0 0 0 4px #58e0b31a }
+.heading, .tools { justify-content: space-between }
+.heading { margin: 38px 0 20px }
+h1, h2, p { margin: 0 }
+h1 { font-size: 27px; margin-bottom: 5px }
+p, small, footer, .pages, .presence { color: #61738b; font-size: 13px }
+button, input { font: inherit; color: inherit; border-radius: 8px }
+button {
+  padding: 8px 16px; border: 1px solid #d8e1ec; background: white;
+  cursor: pointer; font-weight: 600; white-space: nowrap;
+}
+button:disabled { cursor: default; opacity: .45 }
+button:hover:enabled { background: #eaf2ff; color: #1956b5 }
+button:focus-visible, input:focus-visible { outline: 2px solid #6097f1; outline-offset: 1px }
+#refresh span { font: 21px/1 Arial; vertical-align: -2px; margin-right: 3px }
+section, dialog {
+  background: white; border: 1px solid #dee5ee; border-radius: 15px;
+  overflow: hidden; box-shadow: 0 4px 16px #16274906;
+}
+.tools { padding: 19px 24px; gap: 14px }
+.filters { padding: 4px; border-radius: 10px; background: #eff3f8 }
+.filters button { background: transparent; border: none; color: #536783; padding: 6px 15px; font-size: 13px }
+.filters button[aria-pressed=true] { background: white; color: #215bb2; box-shadow: 0 1px 4px #19396221 }
+input:not([type=checkbox]) { width: 100%; padding: 9px 12px; border: 1px solid #d7e0eb }
+.search { position: relative; width: min(315px, 45%) }
+.search input[type=search] { padding-left: 37px }
+.search::before, .search::after { content: ""; position: absolute; color: #8594a8 }
+.search::before { border: 2px solid; width: 10px; height: 10px; left: 14px; top: 12px; border-radius: 50% }
+.search::after { background: currentColor; width: 7px; height: 2px; left: 25px; top: 25px; transform: rotate(45deg) }
+table { border-collapse: collapse; width: 100%; text-align: left }
+tr { border-top: 1px solid #e9eef4 }
+th, td { padding: 13px 24px }
+th { padding-block: 11px; background: #f8fafd; color: #60718a; font-size: 13px; font-weight: 500 }
+th:first-child { width: 35% }
+th:last-child, td:last-child, .amount { text-align: right }
+tbody tr:hover { background: #f9fbff }
+.player { gap: 12px; overflow-wrap: anywhere }
+.avatar { width: 39px; height: 39px; border-radius: 50%; flex: none; background: #e2ebf7 url(/avatars.webp) 0 0 / 300% 300% }
+small { display: block; font-size: 12px }
+@media (min-width: 721px) {
+  td small span { display: none }
+}
+.presence { white-space: nowrap }
+.presence.online { color: #087e63 }
+.presence.online::before { background: #12b48a }
+.amount { overflow-wrap: anywhere }
+td.amount { font-size: 16px }
+.chip {
+  display: inline-block; vertical-align: -1px; width: 15px; height: 15px; margin-right: 8px;
+  border: 2px dashed #fff1bf; border-radius: 50%; background: #efaa30;
+  box-shadow: 0 0 0 1px #d99017, inset 0 0 0 2px #ffcf63;
+}
+.edit { background: #edf4ff; color: #205ebd; font-size: 13px; padding: 6px 16px; border: none }
+#empty { padding: 54px 12px; text-align: center }
+.pages { border-top: 1px solid #e9eef4; padding: 14px 24px; gap: 14px }
+.pages button { padding: 2px 12px; font-size: 18px }
+#range { margin-right: auto }
+footer { text-align: center; padding: 24px; font-size: 12px }
+dialog { width: min(410px, 92%); padding: 26px; color: inherit; max-height: 95vh; overflow: auto }
+dialog::backdrop { background: #0c1b3366 }
+dialog .player { margin: 20px 0 14px }
+dialog p strong { float: right; color: #172944; font-size: 16px }
+dialog label { display: block; margin: 18px 0 6px; font-weight: 600 }
+#chips { font-size: 18px }
+.hint { margin-top: 13px }
+.actions { margin-top: 24px; justify-content: end; gap: 10px }
+#save { color: white; background: #235fc6; border-color: transparent }
+#save:hover:enabled { background: #184da9 }
+#notice, #warning { margin-bottom: 16px; padding: 12px 16px; background: #e1f5ef; color: #046d55; border-radius: 9px }
+#notice.error, #warning { background: #fff1dc; color: #92460d }
+#warning { display: flex; align-items: start; gap: 7px }
+@media (max-width: 720px) {
+  .heading { margin: 22px 0 14px }
+  .tools { flex-direction: column-reverse; align-items: start; padding: 14px }
+  .search { width: 100% }
+  .bar { height: 58px }
+  .subtitle, th:nth-child(2), .qq, th:nth-child(3), td:nth-child(3) { display: none }
+  th, td { padding: 12px 9px }
+  th:first-child { width: 46% }
+  .player { gap: 7px }
+  .avatar { width: 32px; height: 32px }
+  .edit { padding: 7px 11px }
+  .chip { display: none }
+  td.amount { font-size: 14px }
+  .pages { padding: 12px; gap: 8px }
+}

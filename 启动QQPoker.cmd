@@ -14,8 +14,9 @@ if not exist "web\dist\index.html" (
     if errorlevel 1 goto error
     popd
 )
-echo QQPoker - http://127.0.0.1:8765/
-".venv\Scripts\python.exe" -X utf8 server.py --open
+set "entry=--open"
+if /i "%~1"=="--admin" set "entry=--admin"
+".venv\Scripts\python.exe" -X utf8 server.py %entry%
 if errorlevel 1 goto error
 exit /b 0
 :error

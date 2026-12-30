@@ -53,11 +53,10 @@ input:focus{outline:1px solid var(--gold)}
 .row time{font-size:12px}
 .minus{color:#ff9494}
 .row.log{min-height:43px}
-.stats{margin:8px 0 20px;padding:14px;border-radius:12px;background:#163650}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:8px 0 20px;padding:14px;border-radius:12px;background:#163650}
 .stats span{flex:1;text-align:center;font-size:13px;color:#ccdbf1}
 .stats b{display:block;color:var(--gold);font-size:18px}
-.stats span+span{border-left:1px solid #a3c3f733}
-.stats span:last-child{flex:1.35}
+.stats span:nth-child(even){border-left:1px solid #a3c3f733}
 .stats b{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .row.away-option{color:#93ead6}
 .away-option small{display:block;text-align:left;font-size:12px}

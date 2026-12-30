@@ -10,9 +10,9 @@ ANNOUNCE_MIN_WIN = 5000
 def round_stats(summary, result):
     """A settled hand counts once if the flop was dealt, including a later fold."""
     if len(summary["board"]) < 3:
-        return 0, 0, 0.0
+        return 0, 0, 0.0, 0
     delta = result["delta"]
-    return 1, int(delta > 0), 100.0 * result["invested"] / delta if delta else 0.0
+    return 1, int(delta > 0), 100.0 * result["invested"] / delta if delta else 0.0, delta
 
 
 def player_name(name):
@@ -25,11 +25,11 @@ def readonly(database):
 
 def stats(database, qq):
     with readonly(database) as db:
-        row = db.execute("SELECT name,hands,score,rate FROM player_profiles WHERE qq=?",
+        row = db.execute("SELECT name,hands,score,rate,average FROM player_profiles WHERE qq=?",
                          (qq,)).fetchone()
     if row is None:
         return None
-    return dict(name=player_name(row[0]), hands=row[1], score=row[2], rate=row[3])
+    return dict(name=player_name(row[0]), hands=row[1], score=row[2], rate=row[3], average=row[4])
 
 
 def victory_tier(result, blind):

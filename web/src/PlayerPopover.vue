@@ -4,7 +4,7 @@ import { Bot, Pencil, SmilePlus, X } from 'lucide-vue-next'
 import Avatar from './Avatar.vue'
 import GiftIcon from './GiftIcon.vue'
 import StickerIcon from './StickerIcon.vue'
-import { cooldown, fmt, mine, now, reaction, send, signed, status, stickers, table, type Gift, type Sticker, type Seat } from './game'
+import { cooldown, fmt, mine, now, reaction, send, signed, averageScore, status, stickers, table, type Gift, type Sticker, type Seat } from './game'
 
 const props = defineProps<{player:Seat;quick:boolean}>()
 const emit = defineEmits<{close:[], open:[key:string]}>()
@@ -111,6 +111,7 @@ onUnmounted(()=>{
       <div class="metrics">
         <span>总场数<b>{{fmt(player.hands)}}</b></span>
         <span>总得分<b>{{signed(player.score)}}</b></span>
+        <span title="计场对局的累计净得分 ÷ 总场数">场均收益<b>{{averageScore(player.average)}}</b></span>
         <span title="翻出公牌并结算后计一场。每场投入除以净得分，再取平均；零分按 0% 计">平均对局回报率<b>{{player.rate.toFixed(2)}}%</b></span>
       </div>
       <div class="profile-actions">
@@ -147,9 +148,9 @@ onUnmounted(()=>{
 .identity .avatar{width:49px;box-shadow:0 0 0 2px #ffd68a}
 .identity strong{flex:1;font-size:17px;line-height:1.35;overflow-wrap:anywhere}
 .identity button{align-self:start;color:#aec3d8;padding:4px}
-.metrics{display:grid;grid-template-columns:.8fr 1fr 1.3fr;text-align:center;margin:15px 0;
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px;text-align:center;margin:15px 0;
   font-size:12px;color:#b2c8df}
-.metrics span+span{border-left:1px solid #b4d7ff26}
+.metrics span:nth-child(even){border-left:1px solid #b4d7ff26}
 .metrics b{display:block;color:#ffe09b;margin-top:3px;font-size:16px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .profile-actions button{font-weight:600;font-size:14px;min-height:39px;border-radius:11px;flex:1;background:#93c5ff17}
 .profile-actions .send-gift{color:#33220e;background:linear-gradient(#ffe4a6,#ffc565)}

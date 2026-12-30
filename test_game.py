@@ -46,7 +46,7 @@ class TableTest(unittest.TestCase):
         self.assertEqual(view["handCap"], 3000)
         self.assertEqual(view["legal"]["max"], 3000)
         self.assertEqual({s["id"]: (s["available"], s["handLimit"]) for s in view["seats"] if s},
-                         {a.id: (3000, 3000), b.id: (2990, 3000), c.id: (895, 900)})
+                         {a.id: (3000, 3000), b.id: (2980, 3000), c.id: (890, 900)})
         t.act("raise", 500)
         t.act("call")
         t.act("call")
@@ -89,7 +89,7 @@ class TableTest(unittest.TestCase):
                                  (start - 2500, limit, limit))
                 t.finish()
                 seat = t.view(a)["seats"][0]
-                self.assertEqual((seat["available"], seat["handLimit"]), (limit - 10, limit))
+                self.assertEqual((seat["available"], seat["handLimit"]), (limit - 20, limit))
                 t.act("call")
                 self.assertEqual(t.view(a)["legal"]["max"], limit)
 
@@ -99,7 +99,7 @@ class TableTest(unittest.TestCase):
         t.start()
         for count in range(1, 5):
             if t.hand.actor is a:
-                t.act("raise", 20)
+                t.act("raise", 40)
             t.act("fold")
             self.assertEqual(t.view(a)["seats"][0]["streak"], count)
             t.finish()
@@ -144,7 +144,7 @@ class TableTest(unittest.TestCase):
         t.deadline = 1
         t.tick()
         self.assertEqual(t.view(a)["phase"], "result")
-        self.assertEqual(self.store.history(a.id)[0]["delta"], -5)
+        self.assertEqual(self.store.history(a.id)[0]["delta"], -10)
         self.assertTrue(all(not r["cards"] for r in self.store.history(b.id)[0]["results"]))
         t.finish()
         self.assertEqual(len(t.hand.players), 10)
@@ -177,11 +177,11 @@ class TableTest(unittest.TestCase):
         t = self.table
         a, b = self.add(), self.add()
         t.start()
-        cmd = dict(type="move", hand=1, version=1, move="raise", amount=20)
+        cmd = dict(type="move", hand=1, version=1, move="raise", amount=40)
         with self.assertRaises(ValueError):
             t.command(b, cmd)
         with self.assertRaises(ValueError):
-            t.command(a, dict(cmd, amount=11))
+            t.command(a, dict(cmd, amount=39))
         t.command(a, cmd)
         t.act("call")
         t.act("call")
@@ -200,7 +200,7 @@ class TableTest(unittest.TestCase):
         t.offline[b.id] -= 13
         t.act("call")
         self.assertLess(t.action_deadline() - time.time(), 1)
-        for loss in [10, 15, 25]:
+        for loss in [20, 30, 50]:
             self.assertIs(t.hand.actor, b)
             t.auto_after = 1
             self.assertTrue(t.tick())
@@ -266,8 +266,8 @@ class TableTest(unittest.TestCase):
         self.assertEqual(current["version"], 4)
         t.command(a, dict(type="move", hand=current["hand"], version=current["version"], move="fold"))
         self.assertEqual(t.view(a)["me"], self.store.find(token).profile())
-        self.assertEqual((a.hands, a.score, a.profile()["rate"]), (1, -10, -100))
-        self.assertEqual((b.hands, b.score, b.profile()["rate"]), (1, 10, 100))
+        self.assertEqual((a.hands, a.score, a.profile()["rate"]), (1, -20, -100))
+        self.assertEqual((b.hands, b.score, b.profile()["rate"]), (1, 20, 100))
 
     def test_away_does_not_restore_folded_cards_or_change_all_in(self):
         t = self.table
@@ -397,14 +397,14 @@ class TableTest(unittest.TestCase):
         t.command(a, dict(type="tipStart", target=b.id))
         t.react(a, dict(item="tip", target=b.id, amount=1750, token=t.view(a)["tip"]["token"]))
         self.assertEqual(t.view(a)["legal"], before["legal"])
-        self.assertEqual(t.view(a)["seats"][0]["available"], 995)
+        self.assertEqual(t.view(a)["seats"][0]["available"], 990)
         self.assertFalse(t.view(a)["canRefill"])
         t.act("fold")
-        self.assertEqual((a.stack, a.score, b.stack, b.score), (-755, -1755, 2755, 1755))
+        self.assertEqual((a.stack, a.score, b.stack, b.score), (-760, -1760, 2760, 1760))
         self.assertEqual(self.store.find(token).profile(), a.profile())
-        self.assertEqual(self.store.history(a.id)[0]["delta"], -5)
+        self.assertEqual(self.store.history(a.id)[0]["delta"], -10)
         t.command(a, dict(type="refill"))
-        self.assertEqual((a.stack, a.score), (1245, -1755))
+        self.assertEqual((a.stack, a.score), (1240, -1760))
         self.assertEqual(self.store.find(token).profile(), a.profile())
 
     def test_broke_spectator_can_request_and_receive_tip(self):
@@ -441,6 +441,42 @@ def read_until(ws, test):
         if test(msg):
             return msg
     raise AssertionError("snapshot missing")
+
+
+class LocalAdminTest(unittest.TestCase):
+    def test_only_local_current_balance_can_trigger_restart(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"
+        store = Store(path)
+        sender, token = store.login_qq("12345678", "玩家")
+        recipient, _ = store.login(None)
+        store.tip(sender, recipient, 1400)
+        store.db.close()
+
+        app = make_app(path, bridge_url="http://127.0.0.1:0")
+        origin = "http://127.0.0.1:8765"
+        with TestClient(app, base_url=origin, client=("127.0.0.1", 51234)) as client:
+            with patch.object(app.state, "restart") as restart:
+                url = f"/admin/players/{sender.id}"
+                snapshot = client.get("/admin/players").json()
+                self.assertEqual([p["stack"] for p in snapshot["players"]], [-400, 2400])
+                self.assertNotIn("identity", snapshot["players"][0])
+                body = dict(instance=snapshot["instance"], hand=None, expected=-400, amount=0)
+                self.assertEqual(client.post(url, json=body).status_code, 403)
+                client.headers["Origin"] = origin
+                for change, status in [({"amount": -1}, 422), ({"amount": True}, 422),
+                                       ({"expected": 10}, 409), ({"instance": "old"}, 409),
+                                       ({"hand": 1}, 409)]:
+                    self.assertEqual(client.post(url, json=body | change).status_code, status)
+                restart.assert_not_called()
+                self.assertEqual(client.post(url, json=body).status_code, 200)
+                self.assertEqual(client.post(url, json=body).status_code, 409)
+                restart.assert_called_once()
+
+        reopened = Store(path)
+        self.addCleanup(reopened.db.close)
+        saved = reopened.find(token)
+        self.assertEqual((saved.stack, saved.score), (0, -1400))
+        self.assertEqual(reopened.db.execute("SELECT count(*) FROM credits").fetchone()[0], 2)
 
 
 class WebSocketTest(unittest.TestCase):
@@ -484,4 +520,4 @@ class WebSocketTest(unittest.TestCase):
                 ws.send_json(dict(type="hello", token=token))
                 ws.receive_json()
                 profile = ws.receive_json()["me"]
-                self.assertEqual((profile["id"], profile["score"], profile["stack"]), (me, -5, 995))
+                self.assertEqual((profile["id"], profile["score"], profile["stack"]), (me, -10, 990))

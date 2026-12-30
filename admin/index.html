@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>玩家筹码 · QQPoker 本地控制台</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="./admin.css">
+  <script src="./admin.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <img src="/mark.svg" width="36" height="36" alt="">
+      <strong>QQPoker</strong>
+      <span class="subtitle">本地控制台</span>
+      <span class="service" id="service">正在连接</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <div>
+        <h1>玩家筹码</h1>
+        <p id="summary"></p>
+      </div>
+      <button id="refresh" type="button"><span aria-hidden="true">↻</span> 刷新</button>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <section aria-label="玩家列表">
+      <div class="tools">
+        <div class="filters" aria-label="账户类型">
+          <button data-filter="all" aria-pressed="true">全部</button>
+          <button data-filter="qq" aria-pressed="false">QQ 玩家</button>
+          <button data-filter="guest" aria-pressed="false">本机游客</button>
+        </div>
+        <label class="search">
+          <input id="search" type="search" placeholder="搜索昵称、QQ 号或 ID" aria-label="搜索昵称、QQ 号或 ID">
+        </label>
+      </div>
+      <table>
+        <thead>
+          <tr><th>玩家</th><th>QQ 号</th><th>状态</th><th class="amount">账户筹码</th><th>操作</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p id="empty">正在读取账户…</p>
+      <div class="pages" hidden>
+        <span id="range"></span>
+        <button id="prev" aria-label="上一页">‹</button>
+        <span id="page"></span>
+        <button id="next" aria-label="下一页">›</button>
+      </div>
+    </section>
+    <footer>仅本机访问 · <span id="address"></span></footer>
+  </main>
+  <template id="row">
+    <tr>
+      <td><div class="player"><span class="avatar"></span><div><b></b><small></small></div></div></td>
+      <td class="qq"></td>
+      <td><span class="presence"></span></td>
+      <td class="amount"><i class="chip"></i><b></b></td>
+      <td><button class="edit">修改</button></td>
+    </tr>
+  </template>
+  <dialog aria-labelledby="editTitle">
+    <form>
+      <h2 id="editTitle">修改账户筹码</h2>
+      <div class="player"><span class="avatar"></span><div><b></b><small></small></div></div>
+      <p>当前筹码 <strong id="current"></strong></p>
+      <label for="chips">新的筹码总数（非负整数）</label>
+      <input id="chips" type="text" inputmode="numeric" pattern="[0-9]+" required autocomplete="off">
+      <p class="hint">保存后将重启牌桌，在线玩家会短暂断线并自动重连。战绩和总得分单独保留。</p>
+      <label id="warning" hidden><input type="checkbox" id="confirm"><span></span></label>
+      <div class="actions">
+        <button type="button" id="cancel">取消</button>
+        <button type="submit" id="save" disabled>保存并重启</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

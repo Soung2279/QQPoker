@@ -83,7 +83,7 @@ class GroupTest(unittest.TestCase):
             self.assertGreater(status["rosterSyncedAt"], 0)
             headers = self.bridge.headers()
             self.assertEqual(fresh.post("/api/qq/stats", headers=headers, json="12345678").json(),
-                             dict(name="群名片", hands=0, score=0, rate=0))
+                             dict(name="群名片", hands=0, score=0, rate=0, average=0))
             self.assertIsNone(fresh.post("/api/qq/stats", headers=headers, json="87654321").json())
             self.assertFalse(self.bot.handlers)
 
@@ -153,7 +153,7 @@ class GroupTest(unittest.TestCase):
         action, kwargs = self.bot.calls[0]
         self.assertEqual((action, kwargs["group_id"]), ("send_group_msg", GROUP))
         self.assertEqual(kwargs["message"], [dict(type="text", data={
-            "text": "♠ 德州战报\n赢家 [CQ:at,qq=all]｜四条，净赢 10 筹码"})])
+            "text": "♠ 德州战报\n赢家 [CQ:at,qq=all]｜四条，净赢 20 筹码"})])
 
         async def post(payload, auth=True):
             async with self.bridge.session.post(self.bridge.base + "/announce", json=payload,
@@ -171,7 +171,7 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(self.client.post(url, json="12345678",
                          headers={**headers,"origin":"http://evil.invalid"}).status_code, 403)
         self.assertEqual(self.client.post(url, headers=headers, json="12345678").json(),
-                         dict(name="赢家 [CQ:at,qq=all]", score=10, hands=1, rate=100))
+                         dict(name="赢家 [CQ:at,qq=all]", score=20, hands=1, rate=100, average=20))
         self.assertIsNone(self.client.post(url, headers=headers, json="54321").json())
 
     def test_localhost_run_invitation(self):
@@ -240,6 +240,9 @@ class GroupTest(unittest.TestCase):
             self.assertEqual(entry.status_code, 200)
             self.assertIn("HttpOnly", entry.headers["set-cookie"])
             self.assertEqual(friend.get("/api/invite").status_code, 404)
+            for path in ("/admin/", "/admin/admin.js", "/admin/players"):
+                self.assertEqual(friend.get(path).status_code, 404)
+            self.assertEqual(friend.post("/admin/players/1", json={}).status_code, 404)
             self.assertEqual(friend.post("/api/qq/stats", json="12345678",
                                          headers=self.bridge.headers()).status_code, 404)
             self.assertEqual(friend.get("/api/status").json(), {"group":GROUP,"astrbot":True})
@@ -324,7 +327,7 @@ class GroupTest(unittest.TestCase):
                 ws.send_json(dict(type="hello", token=new_token))
                 ws.receive_json()
                 profile = ws.receive_json()["me"]
-                self.assertEqual((profile["id"], profile["score"], profile["hands"]), (uid, -5, 0))
+                self.assertEqual((profile["id"], profile["score"], profile["hands"]), (uid, -10, 0))
                 self.assertEqual(profile["rate"], 0)
                 ws.send_json(dict(type="history"))
                 saved = ws.receive_json()["items"]

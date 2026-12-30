@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from admin import admin_app
 from astrbot_plugin_qqpoker.messages import QQ
 from astrbot_plugin_qqpoker.records import stats
 from friends import PORT as FRIEND_PORT, friend_app, invitation
@@ -64,6 +65,8 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
     async def timer(table):
         while True:
             await asyncio.sleep(.12)
+            if app.state.restarting:
+                return
             if table.tick():
                 broadcast(table)
 
@@ -90,6 +93,8 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
 
     @asynccontextmanager
     async def lifespan(app):
+        app.state.instance = secrets.token_hex(16)
+        app.state.restarting = False
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as session:
             app.state.bridge = bridge = QQBridge(
                 session, key_file or database.parent / "bridge.key", group_event, bridge_url)
@@ -107,6 +112,7 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                 table.store.db.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.restart = None
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.get("/api/status")
@@ -218,7 +224,7 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                     await old.socket.close(code=4001)
             while True:
                 msg = await ws.receive_json()
-                if clients.get(player.id) is not client:
+                if app.state.restarting or clients.get(player.id) is not client:
                     break
                 if not isinstance(msg, dict):
                     continue
@@ -255,6 +261,7 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
 
     dist = ROOT / "web/dist"
     app.state.friends = friend_app(database.parent, dist, play, avatar, status)
+    app.mount("/admin", admin_app(app))
     app.mount("/", StaticFiles(directory=dist, html=True, check_dir=False))
     return app
 
@@ -270,6 +277,11 @@ async def run_local():
 
     port = int(os.environ.get("QQPOKER_PORT", 8765))
     url = f"http://127.0.0.1:{port}/"
+    open_url = None
+    if "--admin" in sys.argv:
+        open_url = url + "admin/"
+    elif "--open" in sys.argv:
+        open_url = url
     signal = DATABASE.parent / f"stop-{port}.request"
     running = False
     try:
@@ -283,10 +295,12 @@ async def run_local():
             print("Stopping QQPoker ...")
         return
     if running:
-        if "--open" in sys.argv:
-            webbrowser.open(url)
+        if open_url:
+            webbrowser.open(open_url)
         return
     signal.unlink(missing_ok=True)
+    print("QQPoker -", open_url or url, flush=True)
+
     async def dispatch(scope, receive, send):
         public = (scope["type"] != "lifespan" and port == 8765
                   and scope["server"][1] == FRIEND_PORT)
@@ -296,13 +310,16 @@ async def run_local():
     config = uvicorn.Config(dispatch, host="127.0.0.1", port=port, ws_max_size=4096,
                             ws_ping_interval=12, ws_ping_timeout=12, proxy_headers=False,
                             access_log=False)
-    server = uvicorn.Server(config)
+
+    def restart():
+        app.state.restarting = True
+        server.should_exit = True
 
     async def controls():
         while not server.started:
             await asyncio.sleep(.1)
-        if "--open" in sys.argv:
-            webbrowser.open(url)
+        if open_url:
+            webbrowser.open(open_url)
         while not server.should_exit:
             if signal.exists():
                 server.should_exit = True
@@ -310,20 +327,29 @@ async def run_local():
                 return
             await asyncio.sleep(.4)
 
-    sockets = []
-    try:
-        for bind_port in ([port, FRIEND_PORT] if port == 8765 else [port]):
-            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sockets.append(listener)
-            listener.bind(("127.0.0.1", bind_port))
-        controller = asyncio.create_task(controls())
+    app.state.restart = restart
+    while True:
+        server = uvicorn.Server(config)
+        sockets = []
         try:
-            await server.serve(sockets=sockets)
+            for bind_port in ([port, FRIEND_PORT] if port == 8765 else [port]):
+                listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sockets.append(listener)
+                if os.name != "nt":
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                listener.bind(("127.0.0.1", bind_port))
+            controller = asyncio.create_task(controls())
+            try:
+                await server.serve(sockets=sockets)
+            finally:
+                controller.cancel()
+                await asyncio.gather(controller, return_exceptions=True)
         finally:
-            controller.cancel()
-    finally:
-        for listener in sockets:
-            listener.close()
+            for listener in sockets:
+                listener.close()
+        if not app.state.restarting or signal.exists():
+            break
+        open_url = None
 
 if __name__ == "__main__":
     asyncio.run(run_local())

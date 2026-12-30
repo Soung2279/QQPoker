@@ -70,14 +70,15 @@ class CommandTest(unittest.TestCase):
         table.start()
         table.act("raise", 800)
         table.act("fold")
-        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=0, score=10, rate=0))
+        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=0, score=20, rate=0, average=0))
         table.finish()
         table.act("call")
         table.act("call")
         table.act("raise", 20)
         table.act("fold")
-        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=20, rate=100))
+        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=40, rate=100, average=20))
         store.db.execute("DROP VIEW player_profiles")
+        store.db.execute("ALTER TABLE players DROP COLUMN counted_score")
         store.db.execute("ALTER TABLE players DROP COLUMN rate_sum")
         store.db.execute("UPDATE players SET hands=2")
         store.db.commit()
@@ -85,17 +86,39 @@ class CommandTest(unittest.TestCase):
         store.db.close()
         migrated = Store(path)
         self.addCleanup(migrated.db.close)
-        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=20, rate=100))
-        self.assertEqual(stats(path, OTHER), dict(name="B", hands=1, score=-20, rate=-100))
+        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=40, rate=100, average=20))
+        self.assertEqual(stats(path, OTHER), dict(name="B", hands=1, score=-40, rate=-100, average=-20))
         self.assertEqual([r[0] for r in migrated.db.execute("SELECT invested FROM results")],
-                         [10, 10, 10, 10])
+                         [20, 20, 20, 20])
+
+    def test_backfill_average_preserves_return_rate_reset(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"
+        store = Store(path)
+        player, token = store.login_qq(PLAYER, "A")
+        for hand, delta in enumerate((20, -10), 1):
+            seat = dict(id=player.id, invested=10, delta=delta, stack=1010)
+            store.save(dict(hand=hand, board=["As", "Kh", "Qd"], results=[seat]), "", {player.id: []})
+        # The old database reset returns and scores immediately after the first hand.
+        with store.db as db:
+            db.execute("DROP VIEW player_profiles")
+            db.execute("ALTER TABLE players DROP COLUMN counted_score")
+            db.execute("UPDATE players SET rate_base=1, rate_sum=-100, score=9990")
+            db.execute("CREATE VIEW player_profiles AS SELECT qq,name,hands,score,rate_sum AS rate FROM players")
+        store.db.close()
+
+        migrated = Store(path)
+        self.addCleanup(migrated.db.close)
+        profile = migrated.find(token).profile()
+        expected = dict(name="A", hands=2, score=9990, rate=-100, average=5)
+        self.assertEqual({key: profile[key] for key in expected}, expected)
+        self.assertEqual(stats(path, PLAYER), expected)
 
     def test_roster_refresh_keeps_scores_credits_and_sessions(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"
         store = Store(path)
         self.addCleanup(store.db.close)
         store.sync_roster({PLAYER:"新玩家", OTHER:"没玩过"})
-        self.assertEqual(stats(path, OTHER), dict(name="没玩过", hands=0, score=0, rate=0))
+        self.assertEqual(stats(path, OTHER), dict(name="没玩过", hands=0, score=0, rate=0, average=0))
         self.assertEqual(store.ranking(), [])
         player, token = store.login_qq(PLAYER, "新玩家")
         for i, (cost, net) in enumerate([(20, 5), (10, -10), (8, 0)], 1):
@@ -107,7 +130,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((fresh.id, fresh.name, fresh.stack, fresh.hands, fresh.score, fresh.wins),
                          (player.id, "改名", 995, 3, -5, 1))
         self.assertEqual(fresh.profile()["rate"], 100)
-        self.assertEqual(stats(path, PLAYER), dict(name="改名", hands=3, score=-5, rate=100))
+        self.assertEqual(stats(path, PLAYER), dict(name="改名", hands=3, score=-5, rate=100, average=-5 / 3))
         self.assertEqual(store.db.execute("SELECT count(*) FROM credits").fetchone()[0], 2)
         self.assertEqual(store.db.execute("SELECT count(*) FROM player_profiles").fetchone()[0], 2)
 
@@ -124,17 +147,18 @@ class CommandClientTest(unittest.IsolatedAsyncioTestCase):
         for i, (cost, net) in enumerate([(20, 5), (10, -10)] + [(8, 0)] * 40, 1):
             row = dict(id=player.id, invested=cost, delta=net, stack=1000)
             store.save(dict(hand=i, board=["As","Kh","Qd"], results=[row]), "", {player.id: []})
+        self.assertEqual(store.find(token).profile()["average"], -5 / 42)
         self.assertAlmostEqual(store.find(token).profile()["rate"], 300 / 42)
         self.assertEqual(store.ranking()[0]["rate"], stats(self.commands.database, PLAYER)["rate"])
         store.db.close()
         command = Command("stats", PLAYER, PLAYER)
         self.assertEqual(await self.commands.query(command),
-                         "♠ 群名片 的德州战绩\n场次数：42 场\n当前总得分：-5\n得分平均回报率：7.14%")
+                         "♠ 群名片 的德州战绩\n场次数：42 场\n当前总得分：-5\n场均收益：-0.12\n得分平均回报率：7.14%")
         self.assertIn("还没有", await self.commands.query(Command("stats", OTHER, OTHER)))
 
     async def test_query_limit_is_per_sender_including_simultaneous_messages(self):
         c = self.commands
-        c.lookup = AsyncMock(return_value=dict(name="玩家", hands=1, score=10, rate=100))
+        c.lookup = AsyncMock(return_value=dict(name="玩家", hands=1, score=10, rate=100, average=10))
         a, b = Command("stats", PLAYER, OTHER), Command("stats", OTHER, PLAYER)
         clock = Mock()
         with patch("astrbot_plugin_qqpoker.commands.time", clock):

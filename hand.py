@@ -7,7 +7,7 @@ import pokerkit as pk
 
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
 
-BLINDS = (5, 10)
+BLINDS = (10, 20)
 HAND_CAP = 3000
 GAME = pk.NoLimitTexasHoldem(tuple(pk.Automation), False, 0, BLINDS, BLINDS[1],
                             mode=pk.Mode.CASH_GAME)
@@ -167,10 +167,11 @@ class Hand:
         for p, r in zip(self.players, results):
             p.stack = r["stack"]
             p.score += r["delta"]
-            hands, wins, rate = round_stats(summary, r)
+            hands, wins, rate, counted_score = round_stats(summary, r)
             p.hands += hands
             p.wins += wins
             p.rate_sum += rate
+            p.counted_score += counted_score
 
     def seat_view(self, player, viewer):
         i = self.players.index(player)

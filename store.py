@@ -34,6 +34,7 @@ class Player:
     wins: int = 0
     qq: str | None = field(default=None, repr=False)
     photo: str | None = field(default=None, init=False)
+    counted_score: int = field(default=0, init=False)
     rate_sum: float = field(default=0.0, init=False)
     rate_base: int = field(default=0, init=False)
 
@@ -50,6 +51,7 @@ class Player:
         return dict(id=self.id, name=self.name, avatar=self.avatar, bot=self.bot,
                     member=self.qq is not None, photo=self.photo,
                     stack=self.stack, score=self.score, hands=self.hands, wins=self.wins,
+                    average=self.counted_score / self.hands if self.hands else 0.0,
                     rate=self.rate_sum / rated if rated > 0 else 0.0)
 
 
@@ -65,7 +67,8 @@ class Store:
                 id INTEGER PRIMARY KEY, identity TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
                 avatar INTEGER NOT NULL, stack INTEGER NOT NULL CHECK(stack >= 0),
                 score INTEGER DEFAULT 0, hands INTEGER DEFAULT 0, wins INTEGER DEFAULT 0,
-                rate_sum REAL NOT NULL DEFAULT 0
+                rate_sum REAL NOT NULL DEFAULT 0, rate_base INTEGER NOT NULL DEFAULT 0,
+                counted_score INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS hands(
                 id INTEGER PRIMARY KEY, ended TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -102,7 +105,8 @@ class Store:
                     db.executemany("UPDATE results SET invested=? WHERE hand=? AND player=?",
                                    ((amount, row["id"], p["id"]) for p, amount in
                                     zip(players, amounts, strict=True) if p["id"] > 0))
-            if not any(row["name"] == "rate_sum" for row in db.execute("PRAGMA table_info(players)")):
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(players)")}
+            if "rate_sum" not in columns:
                 db.execute("ALTER TABLE players ADD COLUMN rate_sum REAL NOT NULL DEFAULT 0")
                 # Only reclassify existing results. Never replay a payout or a credit.
                 db.execute("""
@@ -112,12 +116,23 @@ class Store:
                         FROM results r JOIN hands h ON r.hand=h.id
                         WHERE r.player=p.id AND json_array_length(h.summary,'$.board')>=3
                     )""")
-            if not any(row["name"] == "rate_base" for row in db.execute("PRAGMA table_info(players)")):
+            if "rate_base" not in columns:
                 db.execute("ALTER TABLE players ADD COLUMN rate_base INTEGER NOT NULL DEFAULT 0")
+            if "counted_score" not in columns:
+                db.execute("ALTER TABLE players ADD COLUMN counted_score INTEGER NOT NULL DEFAULT 0")
+                # Lifetime earnings include hands before the return-rate reset.
+                db.execute("""
+                    UPDATE players AS p SET counted_score = (
+                        SELECT coalesce(sum(r.delta),0)
+                        FROM results r JOIN hands h ON r.hand=h.id
+                        WHERE r.player=p.id AND json_array_length(h.summary,'$.board')>=3
+                    )""")
+            if not {"rate_sum", "rate_base", "counted_score"} <= columns:
                 db.execute("DROP VIEW IF EXISTS player_profiles")
             db.execute("""
                 CREATE VIEW IF NOT EXISTS player_profiles AS
-                SELECT qq,name,hands,score,coalesce(rate_sum / nullif(hands-rate_base,0),0.0) AS rate
+                SELECT qq,name,hands,score,coalesce(rate_sum / nullif(hands-rate_base,0),0.0) AS rate,
+                       coalesce(1.0 * counted_score / nullif(hands,0),0.0) AS average
                 FROM players WHERE qq IS NOT NULL""")
 
     def find(self, token):
@@ -174,6 +189,7 @@ class Store:
     def _player(self, row):
         p = Player(**{key: row[key] for key, f in Player.__dataclass_fields__.items() if f.init})
         p.stack -= row["debt"]
+        p.counted_score = row["counted_score"]
         p.rate_sum = row["rate_sum"]
         p.rate_base = row["rate_base"]
         if p.qq and self.photos:
@@ -190,6 +206,22 @@ class Store:
         with self.db as db:
             db.execute("UPDATE players SET name=?,avatar=? WHERE id=?", (name, avatar, player.id))
         player.name, player.avatar = name, avatar
+
+    def accounts(self):
+        rows = self.db.execute("""
+            SELECT id, name, qq, avatar, stack - debt AS stack
+            FROM players ORDER BY qq IS NULL, id
+        """)
+        return [dict(row) for row in rows]
+
+    def set_chips(self, player_id, expected, amount):
+        """Replace the net balance only if it still matches the editor's snapshot."""
+        with self.db as db:
+            updated = db.execute("""
+                UPDATE players SET stack=?, debt=0
+                WHERE id=? AND stack-debt=? AND stack-debt!=?
+            """, (amount, player_id, expected, amount))
+            return updated.rowcount == 1
 
     def refills_left(self, player, day):
         # Every account's first credit is the initial buy-in, including legacy accounts.
@@ -252,10 +284,10 @@ class Store:
                 db.execute("""INSERT INTO results(hand,player,cards,delta,ending,invested)
                               VALUES(?,?,?,?,?,?)""",
                            (summary["hand"], pid, json.dumps(cards[pid]), delta, stack, seat["invested"]))
-                hands, wins, rate = round_stats(summary, seat)
+                hands, wins, rate, counted_score = round_stats(summary, seat)
                 db.execute("""UPDATE players SET stack=?, debt=?, score=score+?, hands=hands+?,
-                              wins=wins+?, rate_sum=rate_sum+? WHERE id=?""",
-                           (max(0, stack), max(0, -stack), delta, hands, wins, rate, pid))
+                              wins=wins+?, rate_sum=rate_sum+?, counted_score=counted_score+? WHERE id=?""",
+                           (max(0, stack), max(0, -stack), delta, hands, wins, rate, counted_score, pid))
 
     def history(self, pid):
         rows = self.db.execute("""
