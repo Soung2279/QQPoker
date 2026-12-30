@@ -45,16 +45,18 @@ class QQPoker(Star):
         await self.bridge.start()
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4))
         self.commands = PokerCommands(root, key, self.session)
-        self.logger.info("QQPoker 已就绪：群指令、战绩、战报和牌局消息桥。")
+        self.logger.info("QQPoker 已就绪：叫桌、战报和牌局消息桥。")
 
     @filter.custom_filter(PokerFilter, priority=1000)
     async def poker_command(self, event: AstrMessageEvent):
-        """@机器人 德州 / poker / 德州扑克 / 德一把 / 查询德州战绩 @玩家"""
+        """@机器人 德州 / poker / 德州扑克 / 德一把"""
         command = event.get_extra("qqpoker_command")
         if not command:
             return
         event.should_call_llm(False)
         event.stop_event()
+        if command.kind == "disabled":
+            return
         if command.kind == "entry":
             # Opening a tunnel can take minutes; one eventual reply serves the group.
             if self.opening is None or self.opening.done():

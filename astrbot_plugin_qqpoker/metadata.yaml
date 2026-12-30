@@ -1,6 +1,6 @@
 name: astrbot_plugin_qqpoker
 display_name: QQPoker 牌桌
-desc: 指定群全员建档、@机器人叫桌和战绩查询，自动播报稀有牌型和大额获胜，牌局期间同步群消息。
+desc: 指定群全员建档、@机器人叫桌，自动播报稀有牌型和大额获胜，牌局期间同步群消息。
 version: v1.4.0
 author: QQPoker
 support_platforms:

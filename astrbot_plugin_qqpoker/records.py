@@ -4,6 +4,8 @@ import json
 import sqlite3
 from contextlib import closing
 
+ANNOUNCE_MIN_WIN = 5000
+
 
 def round_stats(summary, result):
     """A settled hand counts once if the flop was dealt, including a later fold."""
@@ -43,8 +45,8 @@ def victory_tier(result, blind):
 
 def highlights(summary, members):
     return [r for r in summary["results"]
-            if r["id"] in members and victory_tier(r, summary["small_blind"]) in
-            ("medium", "high", "special")]
+            if r["id"] in members and (r["delta"] >= ANNOUNCE_MIN_WIN or
+                victory_tier(r, summary["small_blind"]) in ("high", "special"))]
 
 
 def announcement(database, hand):
@@ -64,7 +66,7 @@ def announcement(database, hand):
     winners = highlights(summary, {r[1] for r in rows})
     if not winners:
         return None
-    lines = [f"♠ 德州战报 · 第 {hand} 手"]
+    lines = ["♠ 德州战报"]
     for r in winners:
         rank = r["rank"] or "未摊牌获胜"
         lines.append(f"{player_name(r['name'])}｜{rank}，净赢 {r['delta']} 筹码")

@@ -18,6 +18,7 @@ from .records import stats
 LOCAL = "http://127.0.0.1:8765"
 ENTRY = {"德州", "poker", "德州扑克", "德一把"}
 QUERY = "查询德州战绩"
+GROUP_STATS_ENABLED = False
 NETWORK_ERRORS = (aiohttp.ClientError, OSError, TimeoutError, ValueError)
 
 
@@ -56,6 +57,9 @@ def parse(raw):
     if text in ENTRY and len(mentions) == 1:
         return Command("entry", sender)
     if text.startswith(QUERY):
+        if not GROUP_STATS_ENABLED:
+            # Consume the old command without passing it on to the LLM.
+            return Command("disabled", sender)
         if (text == QUERY and len(mentions) == 2 and mentions[1] != bot
                 and QQ.fullmatch(mentions[1])):
             return Command("stats", sender, mentions[1])

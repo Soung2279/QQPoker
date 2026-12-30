@@ -42,11 +42,10 @@ class CommandTest(unittest.TestCase):
                     event(at(BOT), text("德州"), {"type": "image", "data": {}})):
             self.assertIsNone(parse(msg))
         query = (at(BOT), text(" 查询德州战绩 "))
-        self.assertEqual(parse(event(*query, at(int(OTHER)), text(" "))), Command("stats", PLAYER, OTHER))
-        self.assertEqual(parse(event(*query, at(PLAYER))), Command("stats", PLAYER, PLAYER))
-        for targets in ((), (at(BOT),), (at("all"),), (text("@玩家"),),
+        for targets in ((at(int(OTHER)), text(" ")), (at(PLAYER),),
+                        (), (at(BOT),), (at("all"),), (text("@玩家"),),
                         (at(OTHER), at(PLAYER)), (at(OTHER), at(OTHER))):
-            self.assertEqual(parse(event(*query, *targets)).kind, "invalid")
+            self.assertEqual(parse(event(*query, *targets)).kind, "disabled")
 
     def test_winner_boundaries(self):
         results = [dict(id=i, rank=rank, delta=delta) for i, (rank, delta) in enumerate([
@@ -56,9 +55,11 @@ class CommandTest(unittest.TestCase):
         hand = dict(results=results, small_blind=5)
         self.assertEqual([victory_tier(r, 5) for r in results], [
             "high", "special", "special", "medium", "low", "low", None, None, "high"])
-        self.assertEqual(highlights(hand, set(range(1, 9))), results[:4])
-        hand["small_blind"] = 10
-        self.assertEqual(highlights(hand, set(range(1, 9))), results[:3])
+        results.extend(dict(id=i, rank="", delta=n) for i, n in enumerate((4999, 5000, 5001), 10))
+        members = set(range(1, 13)) - {9}
+        for blind in (5, 10):
+            hand["small_blind"] = blind
+            self.assertEqual(highlights(hand, members), results[:3] + results[-2:])
 
     def test_migrate_fold_and_unmatched_raise_without_changing_score(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"

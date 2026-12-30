@@ -153,7 +153,7 @@ class GroupTest(unittest.TestCase):
         action, kwargs = self.bot.calls[0]
         self.assertEqual((action, kwargs["group_id"]), ("send_group_msg", GROUP))
         self.assertEqual(kwargs["message"], [dict(type="text", data={
-            "text": "♠ 德州战报 · 第 1 手\n赢家 [CQ:at,qq=all]｜四条，净赢 10 筹码"})])
+            "text": "♠ 德州战报\n赢家 [CQ:at,qq=all]｜四条，净赢 10 筹码"})])
 
         async def post(payload, auth=True):
             async with self.bridge.session.post(self.bridge.base + "/announce", json=payload,
