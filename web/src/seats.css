@@ -41,7 +41,7 @@
 .dealer{left:-7px;top:-3px;background:#fffaf0;color:#102339;border:2px solid #10233b;box-shadow:0 0 0 1px #fff2cc}
 .timer{right:-9px;top:-9px;background:#83ffe9;color:#031725;width:auto;border-radius:20px;border-color:#19354f;padding:0 6px}
 .acting{z-index:3}
-.acting .portrait{transform:scale(1.18);background:conic-gradient(#5af4d0 var(--clock),#203e54 var(--clock));
+.acting .portrait{transform:scale(1.18);
   box-shadow:0 0 0 1px #053442,0 0 0 3px #baffed,0 0 12px 4px #46ffd7b3,0 0 28px 6px #27eac766}
 .acting .player{border-color:#67f1ce;box-shadow:0 0 0 2px #176f6b,0 0 24px #72ffcc4a}
 .winner .player{border-color:#ffe49e;box-shadow:0 0 0 2px #d7a654,0 0 26px #ffd45499}

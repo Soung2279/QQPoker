@@ -1,4 +1,5 @@
-.victory-fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+.victory-back,.victory-fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+.victory-fx{z-index:4}
 .poker-table[data-tier]{--aura:#ffce66;--tint:#674219;--ink:#fff0b0}
 .poker-table[data-tier=medium]{--aura:#ffb332;--tint:#a45214;--ink:#ffe092}
 .poker-table[data-tier=high]{--aura:#ff8353;--tint:#932d30;--ink:#ffe4aa}

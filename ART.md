@@ -14,6 +14,12 @@
 
 QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使用默认头像。牌桌主体、筹码、行动高亮和连胜火焰由 CSS 绘制。[Avatar.vue](web/src/Avatar.vue) 在有钻石时于头像右下角显示蓝色 Gem 图标和可用钻石数量。三档头像框由内置 image_gen 生成，导出为 320 × 320 透明 WebP，叠加在头像上。扑克牌、投掷表情和打赏红包使用组件内的 SVG。红包金币由 [ReactionEffects.vue](web/src/ReactionEffects.vue) 使用 CSS 绘制，获胜金币和烟花由 [VictoryFx.vue](web/src/VictoryFx.vue) 使用 Canvas 绘制。
 
+## 牌桌光效
+
+[LakeFx.vue](web/src/LakeFx.vue) 在夜湖上叠加青金色浮光和流星，桌沿的两道金色流光与行动头像的薄荷色光圈由 [style.css](web/src/style.css) 绘制。胜利时桌后升起星芒金币，旋转光束由暖金、橙金、红金过渡到特殊档的青紫色。桌前和桌后金币复用同一套星纹图形。
+
+投掷沿抛物线拖出短尾光。鲜花使用深浅粉色花瓣，番茄使用带高光的水滴和细小汁点，鸡蛋使用放大的蛋清、分层蛋黄和锯齿状碎壳。多人投掷重叠时保留主体和命中效果，减少散射粒子与尾光数量。以上效果均由本地 CSS、SVG 与 Canvas 绘制。
+
 ## [柴犬表情包](web/public/stickers.webp)
 
 内置 `image_gen` 生成透明图集，按从左到右、从上到下的顺序对应「求打赏」「来梭哈」「放过我」「这能输」。以下为生成提示词。

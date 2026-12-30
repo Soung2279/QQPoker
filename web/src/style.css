@@ -73,6 +73,24 @@ footer{background:linear-gradient(0deg,#061124f5,#091a30d9);border-top:1px solid
    inset 0 4px 23px 4px #00151ee0,inset 0 -1px 5px #001d1d}
 .felt:before{content:'';inset:0;background:url(/grain.svg);opacity:.44;mix-blend-mode:soft-light}
 .felt:after{content:'';inset:4px;border:1px solid #89ebcd36}
+.rim-lights{position:absolute;inset:calc(var(--rim) - 3px);pointer-events:none}
+@supports (offset-path:inset(0 round 999px)){
+  .rim-lights i{position:absolute;top:0;left:0;offset-path:inset(0 round var(--curve));
+    width:clamp(54px,8vw,114px);height:3px;border-radius:50%;
+    background:linear-gradient(90deg,transparent,#ffda74 55%,#ffffeb 82%,transparent);
+    filter:drop-shadow(0 0 4px #ffc54b);animation:orbit 10s steps(480) infinite}
+  .rim-lights i:after{content:"";position:absolute;right:14%;top:-1px;width:6px;height:5px;
+    border-radius:50%;background:#fffdeb;box-shadow:0 0 6px 2px #ffdc7e,0 0 17px 5px #ffbb46}
+  .rim-lights i+i{animation-delay:-5s}
+  @keyframes orbit{to{offset-distance:100%}}
+}
+.app:not(.no-motion) .line:before{content:"";position:absolute;inset:0;border-radius:inherit;
+  box-shadow:inset 0 0 clamp(24px,5vw,76px) #5cffcf45;animation:breathe 3.4s ease-in-out infinite alternate}
+.app:not(.no-motion) .acting .portrait:before{content:"";position:absolute;inset:-5px;border-radius:50%;
+  border:2px solid #8affe3;box-shadow:0 0 12px #45ffcf;animation:turn-wave 2s ease-out infinite;pointer-events:none}
+.app:not(.no-motion) .light{animation:breathe 2.2s ease-in-out infinite alternate}
+@keyframes breathe{from{opacity:.18}to{opacity:1}}
+@keyframes turn-wave{from{opacity:.95;transform:scale(.95)}to{opacity:0;transform:scale(1.28)}}
 .line{inset:calc(var(--rim)*1.5);border:var(--stroke) solid #a5e5c52e;box-shadow:0 1px 0 #001c2521}
 .table-center{position:absolute;left:50%;top:49%;transform:translate(-50%,-50%);display:flex;flex-direction:column;
   align-items:center;text-align:center;white-space:nowrap;justify-content:center}

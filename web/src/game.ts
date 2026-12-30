@@ -210,7 +210,11 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
     }
   }
 }
-setInterval(() => now.value = Date.now()/1000 + offset, 150)
+function updateClock(){
+  if(!document.hidden && table.value) now.value = Date.now()/1000 + offset
+}
+setInterval(updateClock,150)
 document.addEventListener('visibilitychange', () => {
+  updateClock()
   if (!document.hidden && status.value === 'online') send('sync')
 })

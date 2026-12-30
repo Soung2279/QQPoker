@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { gsap } from 'gsap'
 import { Bot, Plus, UserPlus, Armchair, Trophy, Coins, Crown, Gem, SmilePlus } from 'lucide-vue-next'
-import { effect, fmt, mine, motion, now, people, seconds, send, signed, type Seat, type Snapshot, type Tier } from './game'
+import { effect, fmt, mine, motion, people, seconds, send, signed, type Seat, type Snapshot, type Tier } from './game'
 import { deal, boardCards, showdown } from './deal'
 import Avatar from './Avatar.vue'
 import DealCard from './DealCard.vue'
@@ -11,6 +11,8 @@ import PlayerPopover from './PlayerPopover.vue'
 import ReactionEffects from './ReactionEffects.vue'
 import RefillAction from './RefillAction.vue'
 import VictoryFx from './VictoryFx.vue'
+import LakeFx from './LakeFx.vue'
+import TurnRing from './TurnRing.vue'
 
 const props = defineProps<{ t:Snapshot }>()
 const emit = defineEmits<{open:[name:string]}>()
@@ -57,7 +59,6 @@ const tag = computed(() => {
   if (!mine.value.available) return '已全下'
   return ''
 })
-const lastNumber = (x:number) => (Math.max(0, Math.min(x,1)) * 360) + 'deg'
 const seat = (id:number) => stage.value?.querySelector<HTMLElement>(`[data-player="${id}"]`)
 
 let animations = gsap.context(()=>{})
@@ -134,7 +135,12 @@ function fold(el:Element, done:()=>void) {
 
 <template>
   <div ref="stage" class="poker-table" :data-tier="tier">
-    <div class="rail"><div class="felt"><div class="line"></div></div></div>
+    <LakeFx v-if="motion"/>
+    <VictoryFx v-if="celebrating && tier && stage" :root="stage" :tier="tier" @done="celebrating=false"/>
+    <div class="rail">
+      <div class="felt"><div class="line"></div></div>
+      <div v-if="motion" class="rim-lights" aria-hidden="true"><i/><i/></div>
+    </div>
     <div class="table-center" v-if="t.phase==='idle'||t.phase==='starting'">
       <Splash/>
       <template v-if="t.settling">
@@ -203,7 +209,8 @@ function fold(el:Element, done:()=>void) {
         </Transition>
         <button class="player" :disabled="locked" :title="locked?undefined:`查看 ${p.name} 的简介`" :aria-label="locked?p.name:`查看 ${p.name} 的简介`"
           :aria-expanded="locked?undefined:selected===p.id" @click="select(p.id)">
-          <div class="portrait" :style="{'--clock':lastNumber((t.deadline-now)/(p.bot?2.3:t.turnSeconds))}">
+          <div class="portrait">
+            <TurnRing v-if="!t.paused && p.id===t.actor" :duration="p.bot?2.3:t.turnSeconds"/>
             <span v-if="displayed(p).streak>=3" class="flames" :title="`${displayed(p).streak} 连胜`">
               <i v-for="n in 9" :key="n" :style="{'--n':n}"/>
             </span>
@@ -231,6 +238,5 @@ function fold(el:Element, done:()=>void) {
     <PlayerPopover v-if="profile" :key="`${profile.id}-${quickStickers}`" :player="profile" :quick="quickStickers"
       @close="selected=undefined" @open="open"/>
     <ReactionEffects :root="stage"/>
-    <VictoryFx v-if="celebrating && tier && stage" :root="stage" :tier="tier"/>
   </div>
 </template>
