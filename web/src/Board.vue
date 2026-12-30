@@ -137,7 +137,11 @@ function fold(el:Element, done:()=>void) {
     <div class="rail"><div class="felt"><div class="line"></div></div></div>
     <div class="table-center" v-if="t.phase==='idle'||t.phase==='starting'">
       <Splash/>
-      <template v-if="mine?.away">
+      <template v-if="t.settling">
+        <h1>钻石结算中</h1>
+        <p>已进入房间，结算完成后自动恢复开局</p>
+      </template>
+      <template v-else-if="mine?.away">
         <h1>暂离托管中</h1>
         <p>每手自动弃牌，正常扣盲注</p>
         <button class="primary" @click="send('resume')"><Armchair/>返回对局</button>
@@ -203,8 +207,8 @@ function fold(el:Element, done:()=>void) {
             <span v-if="displayed(p).streak>=3" class="flames" :title="`${displayed(p).streak} 连胜`">
               <i v-for="n in 9" :key="n" :style="{'--n':n}"/>
             </span>
-            <Avatar :key="p.id" :avatar="p.avatar" :photo="p.photo"
-              :score="displayed(p).score" :settling="celebrating"/>
+            <Avatar :key="p.id" :avatar="p.avatar" :photo="p.photo" :diamonds="p.diamonds"
+              :frame="p.frame"/>
             <b v-if="p.dealer" class="dealer">D</b>
             <b v-if="p.bot" class="bot"><Bot :size="14"/></b>
           </div>

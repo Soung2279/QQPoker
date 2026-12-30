@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>玩家筹码 · QQPoker 本地控制台</title>
+  <title>玩家管理 · QQPoker 本地控制台</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="./admin.css">
   <script src="./admin.js" defer></script>
@@ -20,7 +20,7 @@
   <main class="wrap">
     <div class="heading">
       <div>
-        <h1>玩家筹码</h1>
+        <h1>玩家管理</h1>
         <p id="summary"></p>
       </div>
       <button id="refresh" type="button"><span aria-hidden="true">↻</span> 刷新</button>
@@ -28,8 +28,9 @@
     <div id="notice" role="status" hidden></div>
     <section aria-label="玩家列表">
       <div class="tools">
-        <div class="filters" aria-label="账户类型">
+        <div class="filters" aria-label="筛选玩家">
           <button data-filter="all" aria-pressed="true">全部</button>
+          <button data-filter="room" aria-pressed="false">当前房间</button>
           <button data-filter="qq" aria-pressed="false">QQ 玩家</button>
           <button data-filter="guest" aria-pressed="false">本机游客</button>
         </div>
@@ -55,11 +56,11 @@
   </main>
   <template id="row">
     <tr>
-      <td><div class="player"><span class="avatar"></span><div><b></b><small></small></div></div></td>
+      <td><div class="player"><span class="avatar"></span><div><b></b><small></small><small class="mobile-status"></small></div></div></td>
       <td class="qq"></td>
       <td><span class="presence"></span></td>
       <td class="amount"><i class="chip"></i><b></b></td>
-      <td><button class="edit">修改</button></td>
+      <td><div class="controls"><button class="edit">修改</button><button class="kick" hidden>踢出</button></div></td>
     </tr>
   </template>
   <dialog aria-labelledby="editTitle">
@@ -76,6 +77,15 @@
         <button type="submit" id="save" disabled>保存并重启</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="kickDialog" aria-labelledby="kickTitle">
+    <h2 id="kickTitle">踢出当前房间？</h2>
+    <div class="player"><span class="avatar"></span><div><b></b><small></small></div></div>
+    <p>玩家将立即断开连接，需要手动重新入桌。若正在参战，本手由系统托管弃牌，已全下的筹码照常结算。</p>
+    <div class="actions">
+      <button id="cancelKick" autofocus>取消</button>
+      <button id="confirmKick">确认踢出</button>
+    </div>
   </dialog>
 </body>
 </html>

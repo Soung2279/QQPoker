@@ -12,7 +12,7 @@
 | 牌桌颗粒纹理 | [grain.svg](web/public/grain.svg) | SVG 源文件 |
 | 自用表情包，CSS 按 2 × 2 裁切 | [stickers.webp](web/public/stickers.webp) | 透明图集，文字由 [StickerIcon.vue](web/src/StickerIcon.vue) 叠加 |
 
-QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使用默认头像。牌桌主体、筹码、行动高亮、积分头像框和连胜火焰由 CSS 绘制。扑克牌、投掷表情和打赏红包使用组件内的 SVG。红包金币由 [ReactionEffects.vue](web/src/ReactionEffects.vue) 使用 CSS 绘制，获胜金币和烟花由 [VictoryFx.vue](web/src/VictoryFx.vue) 使用 Canvas 绘制。
+QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使用默认头像。牌桌主体、筹码、行动高亮和连胜火焰由 CSS 绘制。[Avatar.vue](web/src/Avatar.vue) 在有钻石时于头像右下角显示蓝色 Gem 图标和可用钻石数量。三档头像框由内置 image_gen 生成，导出为 320 × 320 透明 WebP，叠加在头像上。扑克牌、投掷表情和打赏红包使用组件内的 SVG。红包金币由 [ReactionEffects.vue](web/src/ReactionEffects.vue) 使用 CSS 绘制，获胜金币和烟花由 [VictoryFx.vue](web/src/VictoryFx.vue) 使用 Canvas 绘制。
 
 ## [柴犬表情包](web/public/stickers.webp)
 
@@ -27,3 +27,11 @@ Use case: stylized-concept. Asset type: edge-to-edge desktop browser game backgr
 ## [九个头像](web/public/avatars.png)
 
 Use case: stylized-concept. Asset type: one SQUARE full bleed avatar atlas, EXACTLY 3 columns x 3 rows of nine equal square tiles, NO margins NO gutters or grid lines. Tile boundaries exactly at 1/3 and 2/3. In each tile draw a distinct, original and very charming animal player portrait in a premium contemporary illustrated adventure card game, beautiful clean bold shape language with dark fine outlines, polished cel shading, soft rim light, vivid color. Each a close-up, head and shoulders, 3/4 pose, eyes and nose CENTERED IN ITS TILE so that an inscribed circle works as a crop; faces fill their entire respective cells, contrast against simple colorful gradient backdrops. All adults with personality and a confident playful poker face, no text or symbols. Row 1: A smiling orange Shiba Inu dog wearing a dark blue neck scarf on sky blue, a rakish red fox rogue on pale apricot, a gray tuxedo cat in a teal hoodie on turquoise. Row 2: A tan bear in sunglasses against sunflower, a snowy owl with round glasses on plum purple, a cool gray wolf in blue on blue. Row 3: a proud white bunny with a little beret against pink, a handsome raccoon with mask markings on mint, a playful red panda on coral orange. No logos, no cards, no words, no typography, no watermark, no circles/frames. Completely separate square portraits of equal size. Square image.
+
+## 头像框生成提示词
+
+共用要求为正视、对称、方形透明底，中央圆形镂空，轮廓完整，60 像素下可辨识的立体游戏插画，画面仅含框体。
+
+- [冰蓝银边](web/public/frame-low.webp) 使用抛光银环、冰蓝珐琅与四向蓝色菱形宝石。
+- [翡翠金翼](web/public/frame-medium.webp) 使用亮金圆环、贴合下缘的对称金翼和底部切面绿宝石。
+- [紫金皇冠](web/public/frame-high.webp) 使用紫水晶金边圆环、顶部三尖金冠与底部紫金卷饰。

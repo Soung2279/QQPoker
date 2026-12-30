@@ -83,7 +83,7 @@ class GroupTest(unittest.TestCase):
             self.assertGreater(status["rosterSyncedAt"], 0)
             headers = self.bridge.headers()
             self.assertEqual(fresh.post("/api/qq/stats", headers=headers, json="12345678").json(),
-                             dict(name="群名片", hands=0, score=0, rate=0, average=0))
+                             dict(name="群名片", hands=0, score=0, rate=0, average=0, diamonds=0))
             self.assertIsNone(fresh.post("/api/qq/stats", headers=headers, json="87654321").json())
             self.assertFalse(self.bot.handlers)
 
@@ -171,7 +171,7 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(self.client.post(url, json="12345678",
                          headers={**headers,"origin":"http://evil.invalid"}).status_code, 403)
         self.assertEqual(self.client.post(url, headers=headers, json="12345678").json(),
-                         dict(name="赢家 [CQ:at,qq=all]", score=20, hands=1, rate=100, average=20))
+                         dict(name="赢家 [CQ:at,qq=all]", score=20, hands=1, rate=100, average=20, diamonds=0))
         self.assertIsNone(self.client.post(url, headers=headers, json="54321").json())
 
     def test_localhost_run_invitation(self):
@@ -243,6 +243,7 @@ class GroupTest(unittest.TestCase):
             for path in ("/admin/", "/admin/admin.js", "/admin/players"):
                 self.assertEqual(friend.get(path).status_code, 404)
             self.assertEqual(friend.post("/admin/players/1", json={}).status_code, 404)
+            self.assertEqual(friend.post("/admin/players/1/kick", json={}).status_code, 404)
             self.assertEqual(friend.post("/api/qq/stats", json="12345678",
                                          headers=self.bridge.headers()).status_code, 404)
             self.assertEqual(friend.get("/api/status").json(), {"group":GROUP,"astrbot":True})

@@ -1,25 +1,32 @@
 """A single in-process table. Mutations are synchronous on the ASGI event loop."""
 
+import logging
 import random
 import secrets
+import sqlite3
 import time
 from collections import deque
 
 from astrbot_plugin_qqpoker.records import highlights
 from hand import BLINDS, HAND_CAP, Hand, hand_limit
-from store import NAMES, REFILL, Player, refill_day
+from store import FRAME_PRICES, NAMES, REFILL, WEEK, Player, refill_day, weekly_settlement_time
 
 SEATS = 10
 TURN_SECONDS = 25
 RECONNECT_GRACE = 12
+OFFLINE_LIMIT = 10 * 60
 REACTION_SECONDS = 1
 STICKERS = ("beg", "allin", "mercy", "shock")
 TIP_SELECTION_SECONDS = 30
 TIP_ANIMATION_SECONDS = 2.3
 
 
+class RejoinRequired(Exception):
+    """A kicked player must explicitly return after the current hand."""
+
+
 class Table:
-    def __init__(self, store, announce=None):
+    def __init__(self, store, announce=None, *, loop=None):
         self.store = store
         self.announce = announce
         self.number = store.last_hand()
@@ -31,6 +38,8 @@ class Table:
         self.away = set()
         self.queue = []
         self.leaving = set()
+        self.forced = set()
+        self.room_sessions = {}
         self.missed = {}
         self.streaks = {}
         self.dealer = -1
@@ -41,10 +50,18 @@ class Table:
         self.event_no = 0
         self.next_bot = -1
         self.reaction_until = {}
-        self.day = refill_day(time.time())
+        now = time.time()
+        self.day = refill_day(now)
+        self.weekly_due = weekly_settlement_time(now)
+        if store.weekly_completed(self.weekly_due):
+            self.weekly_due += WEEK
+        self.loop = loop
+        self.weekly_job = None
+        self.weekly_retry = 0
         self.tip_pair = None
         self.tip_token = None
         self.tip_until = 0
+        self.settle_weekly(now)
 
     def notice(self, text, kind="info"):
         self.event_no += 1
@@ -57,7 +74,13 @@ class Table:
         return [p for p in self.people() if (p.bot or p.id in self.online or p.id in self.reserved)
                 and p.stack > 0 and p.id not in self.leaving]
 
+    @property
+    def settling(self):
+        return self.weekly_job is not None or time.time() >= self.weekly_due
+
     def can_start(self, ready):
+        if self.settling:
+            return False
         return len(ready) >= 2 and any(p.id in self.online and p.id not in self.away for p in ready)
 
     def watching(self, p):
@@ -80,6 +103,8 @@ class Table:
     def check_access(self, p, kind):
         if self.online.get(p.id) is not p:
             raise ValueError("请重新连接牌桌")
+        if self.settling and kind in ("refill", "tipStart", "redeemFrame", "equipFrame"):
+            raise ValueError("钻石结算中，请稍后再试")
         if self.watching(p):
             if kind == "join" and p not in self.seats and p not in self.queue:
                 return
@@ -92,7 +117,7 @@ class Table:
             raise ValueError("请先返回对局")
 
     def managed(self, p):
-        return p.id in self.away or p.id in self.offline
+        return p.id in self.away or p.id in self.offline or p.id in self.forced
 
     def action_deadline(self):
         if self.paused_since is not None:
@@ -116,6 +141,8 @@ class Table:
         self.notice(f"{p.name} 已入座" + ("，下一手加入" if self.hand else ""))
 
     def join(self, p):
+        if p.id in self.forced:
+            raise RejoinRequired
         if p in self.seats or p in self.queue:
             self.leaving.discard(p.id)
             return
@@ -127,16 +154,19 @@ class Table:
             if bot:
                 self.leave(bot)
 
-    def leave(self, p):
+    def leave(self, p, *, kicked=False):
         self.cancel_tip(p)
         if p in self.queue:
             self.queue.remove(p)
         if p not in self.seats:
             return
-        if self.hand and p in self.hand.players:
+        if self.hand and p in self.hand.players and not (kicked and self.hand.summary):
             self.leaving.add(p.id)
         else:
             self.seats[self.seats.index(p)] = None
+            self.forced.discard(p.id)
+            if p.id not in self.online:
+                self.room_sessions.pop(p.id, None)
             self.leaving.discard(p.id)
             self.offline.pop(p.id, None)
             self.reserved.discard(p.id)
@@ -147,14 +177,41 @@ class Table:
             if self.queue:
                 self.assign(self.queue.pop(0))
 
-    def connect(self, p):
-        self.cancel_tip(p)
+    def kick(self, p):
+        self.store.set_rejoin(p.id, True)
+        self.room_sessions.pop(p.id, None)
+        self.online.pop(p.id, None)
+        self.offline.pop(p.id, None)
+        self.away.discard(p.id)
+        self.leave(p, kicked=True)
+        if p.id in self.leaving:
+            self.forced.add(p.id)
+            self.notice(f"{p.name} 已被移出房间，本手托管弃牌")
+        self.schedule()
+        if self.hand and self.hand.actor is p:
+            self.act("fold", away=True)
+
+    def offline_expired(self, pid, now):
+        return (pid in self.reserved and pid in self.offline
+                and now - self.offline[pid] > OFFLINE_LIMIT)
+
+    def connect(self, p, *, manual=False):
         # Reuse the live Player so that a reconnect does not replace a hand reference.
         existing = next((v for v in self.people() + self.queue if v.id == p.id), None)
+        # A reconnect can arrive between the timeout and the next timer tick.
+        if existing and self.offline_expired(p.id, time.time()):
+            self.kick(existing)
+            raise RejoinRequired
+        if self.store.requires_rejoin(p.id):
+            if not manual or p.id in self.forced:
+                raise RejoinRequired
+            self.store.set_rejoin(p.id, False)
+        self.cancel_tip(p)
         if existing and p.qq:
             existing.name, existing.photo = p.name, p.photo
         p = existing or p
         self.online[p.id] = p
+        self.room_sessions[p.id] = secrets.token_hex(12)
         self.offline.pop(p.id, None)
         self.away.discard(p.id)
         if not existing:
@@ -170,12 +227,16 @@ class Table:
         if p in self.seats:
             self.offline[p.id] = time.time()
             self.missed.pop(p.id, None)
+        else:
+            self.room_sessions.pop(p.id, None)
         self.schedule()
 
     def schedule(self):
         if self.hand:
             if not self.hand.summary:
-                live = any(p.id in self.online and p.id not in self.away for p in self.people())
+                # Finish a forced departure even if every remaining seat is managed.
+                live = bool(self.forced) or any(
+                    p.id in self.online and p.id not in self.away for p in self.people())
                 if not live and self.paused_since is None:
                     self.paused_since = time.time()
                 elif live and self.paused_since is not None:
@@ -207,10 +268,14 @@ class Table:
         h = self.hand
         if not h.state.status:
             h.settle(self.store)
+            self.settle_weekly(time.time())
             winners = [r for r in h.summary["results"] if r["delta"] > 0]
             self.streaks = {r["id"]: self.streaks.get(r["id"], 0) + 1 for r in winners}
             names = "、".join(r["name"] for r in winners)
             self.notice(f"{names} 赢得底池" if winners else "平分底池", "win")
+            for p in h.players:
+                if p.id in self.forced:
+                    self.leave(p, kicked=True)
             self.deadline = time.time() + 5 + delay
             if self.announce and highlights(h.summary, {p.id for p in h.players if p.qq}):
                 self.announce(h.number)
@@ -221,6 +286,11 @@ class Table:
             self.deadline = now + delay + duration
 
     def act(self, move, amount=None, timeout=False, *, away=False):
+        self._act_once(move, amount, timeout, away)
+        while self.hand.actor and self.hand.actor.id in self.forced:
+            self._act_once("fold", None, False, True)
+
+    def _act_once(self, move, amount, timeout, away):
         h = self.hand
         start, previous = len(h.log), len(h.board)
         pid = h.actor.id
@@ -244,17 +314,57 @@ class Table:
         if self.deadline:
             self.start()
 
+    def settle_weekly(self, now):
+        job = self.weekly_job
+        if job is not None:
+            if not job.done():
+                return False
+            self.weekly_job = None
+        else:
+            if now < self.weekly_due or now < self.weekly_retry:
+                return False
+            # Skip missed weeks if the clock advanced while the table was paused.
+            self.weekly_due = weekly_settlement_time(now)
+            if now < self.weekly_due:
+                self.schedule()
+                return True
+            if self.hand and not self.hand.summary:
+                return False
+            if self.loop:
+                self.weekly_job = self.loop.run_in_executor(None, self.store.settle_weekly, self.weekly_due)
+                self.schedule()
+                return True
+        try:
+            balances = job.result() if job else self.store.settle_weekly(self.weekly_due)
+        except sqlite3.Error:
+            logging.exception("Weekly chip conversion failed")
+            self.weekly_retry = now + 1
+            self.schedule()
+            return True
+        self.weekly_due += WEEK
+        members = {p.id: p for p in self.people() + self.queue}
+        members.update(self.online)
+        for pid, player in members.items():
+            if pid in balances:
+                player.stack, player.diamonds = balances[pid]
+        self.schedule()
+        return True
+
     def tick(self):
-        now, changed = time.time(), False
+        now = time.time()
+        changed = self.settle_weekly(now)
         day = refill_day(now)
         if day != self.day:
             self.day = day
-            changed = any(self.broke(p) for p in self.online.values())
+            changed = changed or any(self.broke(p) for p in self.online.values())
         if self.tip_until and time.monotonic() >= self.tip_until:
             self.clear_tip()
             changed = True
         for p in self.people():
-            if (p.id in self.offline and now - self.offline[p.id] > RECONNECT_GRACE
+            if self.offline_expired(p.id, now):
+                self.kick(p)
+                changed = True
+            elif (p.id in self.offline and now - self.offline[p.id] > RECONNECT_GRACE
                     and (p.id not in self.reserved or p.stack <= 0)
                     and (not self.hand or p not in self.hand.players)):
                 self.leave(p)
@@ -324,6 +434,8 @@ class Table:
             if target != p.id:
                 raise ValueError("只能在自己的头像上发表情")
         elif item == "tip":
+            if self.settling:
+                raise ValueError("钻石结算中，请稍后再试")
             recipient = self.tip_target(p, target)
         elif item in ("flower", "tomato", "egg"):
             if target == p.id or not any(v.id == target and not self.watching(v) and not self.managed(v)
@@ -359,6 +471,8 @@ class Table:
                     h.version != data.get("version") or time.time() >= self.deadline):
                 raise ValueError("行动已更新，请以当前牌桌为准")
             self.act(data.get("move"), data.get("amount"))
+        elif kind in ("redeemFrame", "equipFrame"):
+            self.store.set_frame(p, data.get("frame"), redeem=kind == "redeemFrame")
         elif kind == "tipStart":
             self.begin_tip(p, data.get("target"))
         elif kind == "tipCancel":
@@ -443,6 +557,8 @@ class Table:
             tip = dict(target=self.tip_pair[1], token=self.tip_token,
                        expires=time.time() + self.tip_until - time.monotonic())
         return dict(type="table", me=p.profile(), seats=seats, hand=self.number, blinds=BLINDS,
+                    framePrices=FRAME_PRICES, ownedFrames=p.owned_frames.copy(),
+                    weeklyDue=self.weekly_due, settling=self.settling,
                     handCap=HAND_CAP, refillAmount=REFILL, turnSeconds=TURN_SECONDS,
                     watchOnly=watching, paused=self.paused_since is not None,
                     canRefill=bool(left), refillsLeft=left,

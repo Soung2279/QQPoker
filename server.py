@@ -23,7 +23,7 @@ from astrbot_plugin_qqpoker.records import stats
 from friends import PORT as FRIEND_PORT, friend_app, invitation
 from qq_bridge import GROUP, LOCAL, NETWORK_ERRORS, GroupUnavailable, QQBridge
 from store import Store
-from table import Table
+from table import RejoinRequired, Table
 
 ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
@@ -62,6 +62,15 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
         for uid, client in clients.items():
             client.send(table.view(table.online[uid]))
 
+    async def kick(player):
+        table = app.state.table
+        table.kick(player)
+        client = clients.pop(player.id, None)
+        broadcast(table)
+        if client:
+            with suppress(RuntimeError, WebSocketDisconnect, OSError):
+                await client.socket.close(code=4004 if player.id in table.forced else 4002)
+
     async def timer(table):
         while True:
             await asyncio.sleep(.12)
@@ -99,7 +108,8 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
             app.state.bridge = bridge = QQBridge(
                 session, key_file or database.parent / "bridge.key", group_event, bridge_url)
             app.state.table = table = Table(Store(database, bridge.photos),
-                                            bridge.announce if announce else None)
+                                            bridge.announce if announce else None,
+                                            loop=asyncio.get_running_loop() if database != Path(":memory:") else None)
             app.state.roster_size = app.state.roster_synced_at = 0
             tasks = [asyncio.create_task(timer(table)), asyncio.create_task(sync_profiles(table, bridge))]
             try:
@@ -108,6 +118,8 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+                if table.weekly_job is not None:
+                    await asyncio.gather(table.weekly_job, return_exceptions=True)
                 await bridge.close()
                 table.store.db.close()
 
@@ -157,6 +169,9 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
         if "qq" in hello:
             qq = hello["qq"]
             name = await app.state.bridge.member(qq)
+            table = app.state.table
+            if any(p.qq == qq and p.id in table.forced for p in table.people()):
+                raise ValueError("本手正在托管，请等结算后重新入桌")
             player, token = store.login_qq(qq, name)
         else:
             token = hello.get("token")
@@ -201,6 +216,14 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
         table = app.state.table
         try:
             player, token = await identify(hello, table.store, public)
+            player = table.connect(player, manual="qq" in hello or hello.get("manual") is True)
+        except RejoinRequired:
+            broadcast(table)
+            with suppress(RuntimeError, WebSocketDisconnect, OSError):
+                if "qq" in hello:
+                    await ws.send_json(dict(type="loginError", message="离线已超过 10 分钟，请重新入桌"))
+                await ws.close(4004 if player.id in table.forced else 4002)
+            return
         except ValueError as exc:
             with suppress(RuntimeError, WebSocketDisconnect, OSError):
                 await ws.send_json(dict(type="loginError", message=str(exc),
@@ -209,7 +232,6 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
             return
         old = clients.get(player.id)
         client = clients[player.id] = Client(ws)
-        player = table.connect(player)
         client.send(dict(type="welcome", token=token, member=bool(player.qq), qq=player.qq))
         sender = asyncio.create_task(client.writer())
         broadcast(table)
@@ -261,7 +283,7 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
 
     dist = ROOT / "web/dist"
     app.state.friends = friend_app(database.parent, dist, play, avatar, status)
-    app.mount("/admin", admin_app(app))
+    app.mount("/admin", admin_app(app, kick))
     app.mount("/", StaticFiles(directory=dist, html=True, check_dir=False))
     return app
 

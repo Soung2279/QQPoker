@@ -57,7 +57,7 @@ tbody tr:hover { background: #f9fbff }
 .avatar { width: 39px; height: 39px; border-radius: 50%; flex: none; background: #e2ebf7 url(/avatars.webp) 0 0 / 300% 300% }
 small { display: block; font-size: 12px }
 @media (min-width: 721px) {
-  td small span { display: none }
+  td small span, td .mobile-status { display: none }
 }
 .presence { white-space: nowrap }
 .presence.online { color: #087e63 }
@@ -69,7 +69,11 @@ td.amount { font-size: 16px }
   border: 2px dashed #fff1bf; border-radius: 50%; background: #efaa30;
   box-shadow: 0 0 0 1px #d99017, inset 0 0 0 2px #ffcf63;
 }
-.edit { background: #edf4ff; color: #205ebd; font-size: 13px; padding: 6px 16px; border: none }
+.controls { display: flex; justify-content: end; gap: 6px }
+.edit, .kick { background: #edf4ff; color: #205ebd; font-size: 13px; padding: 6px 14px; border: none }
+.kick { background: #fff1ed; color: #b73e27 }
+.kick:hover:enabled, #confirmKick { background: #be4027; color: white }
+#confirmKick:hover { background: #a6301a }
 #empty { padding: 54px 12px; text-align: center }
 .pages { border-top: 1px solid #e9eef4; padding: 14px 24px; gap: 14px }
 .pages button { padding: 2px 12px; font-size: 18px }
@@ -88,6 +92,10 @@ dialog label { display: block; margin: 18px 0 6px; font-weight: 600 }
 #notice, #warning { margin-bottom: 16px; padding: 12px 16px; background: #e1f5ef; color: #046d55; border-radius: 9px }
 #notice.error, #warning { background: #fff1dc; color: #92460d }
 #warning { display: flex; align-items: start; gap: 7px }
+@media (max-width: 940px) {
+  th, td { padding-inline: 10px }
+  .filters button { padding-inline: 9px }
+}
 @media (max-width: 720px) {
   .heading { margin: 22px 0 14px }
   .tools { flex-direction: column-reverse; align-items: start; padding: 14px }
@@ -98,7 +106,11 @@ dialog label { display: block; margin: 18px 0 6px; font-weight: 600 }
   th:first-child { width: 46% }
   .player { gap: 7px }
   .avatar { width: 32px; height: 32px }
-  .edit { padding: 7px 11px }
+  .filters { width: 100%; justify-content: space-between }
+  .filters button { padding-inline: 4px; flex: 1 0 auto }
+  .edit, .kick { padding: 7px 9px }
+  .controls { flex-wrap: wrap }
+  .mobile-status { color: #3e608a }
   .chip { display: none }
   td.amount { font-size: 14px }
   .pages { padding: 12px; gap: 8px }

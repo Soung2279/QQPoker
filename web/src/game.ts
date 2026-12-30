@@ -1,7 +1,9 @@
 import { computed, ref, shallowRef } from 'vue'
 
+export type Frame = 'base' | 'low' | 'medium' | 'high'
 export interface Player {
-  id: number; name: string; avatar: number; stack: number; score: number
+  frame?: Frame
+  id: number; name: string; avatar: number; stack: number; score: number; diamonds?: number
   hands: number; wins: number; average?: number|null; rate: number; bot: boolean; member: boolean; photo: string|null
 }
 export interface ChatLine { id: number; photo: string|null; text: string; name: string; time: number }
@@ -22,7 +24,9 @@ export interface Round {
 }
 export interface EventRow { id: number; text: string; kind: string; time: number }
 export interface Snapshot {
-  handCap: number; refillAmount: number; turnSeconds: number
+  ownedFrames?: Frame[]
+  framePrices?: Record<Exclude<Frame, 'base'>, number>
+  weeklyDue?: number; settling?: boolean; handCap: number; refillAmount: number; turnSeconds: number
   me: Player; seats: (Seat|null)[]; queue: number; version: number; hand: number
   watchOnly: boolean; paused: boolean; canRefill: boolean
   refillsLeft: number|null
@@ -40,7 +44,7 @@ export const ranking = shallowRef<Player[]>([])
 export const rounds = shallowRef<Round[]>([])
 export const chat = shallowRef<ChatLine[]>([])
 export const listening = ref(false)
-export const status = ref<'entry'|'connecting'|'online'|'taken'|'offline'>('connecting')
+export const status = ref<'entry'|'connecting'|'online'|'taken'|'offline'|'removed'>('connecting')
 export const loginError = ref('')
 export const toast = ref('')
 export const now = ref(Date.now()/1000)
@@ -133,6 +137,9 @@ export function changeAccount() {
 export function guest() {
   connect({token:session.getItem(guestKey)})
 }
+export function rejoin() {
+  connect({token:session.getItem(key)})
+}
 export function connect(identity?:{qq?:string;token?:string|null}) {
   clearTimeout(retry)
   const hello = identity ?? {token:session.getItem(key)}
@@ -146,7 +153,7 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
   const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`)
   ws = socket
   socket.onopen = () => {
-    if (socket === ws) send('hello', hello)
+    if (socket === ws) send('hello', {...hello, manual:!!identity})
   }
   socket.onmessage = e => {
     if (socket !== ws) return
@@ -191,7 +198,11 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
   }
   socket.onclose = e => {
     if (socket !== ws || status.value==='entry') return
-    if (e.code === 4001) {
+    if (e.code === 4002 || e.code === 4004) {
+      clearTable()
+      loginError.value = e.code === 4004 ? '你已被移出房间，本手正在托管，请等结算后重新入桌' : '你已被移出房间'
+      status.value = 'removed'
+    } else if (e.code === 4001) {
       clearTable()
       status.value = 'taken'
     } else if (identity && !table.value) {

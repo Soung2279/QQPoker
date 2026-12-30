@@ -25,11 +25,11 @@ def readonly(database):
 
 def stats(database, qq):
     with readonly(database) as db:
-        row = db.execute("SELECT name,hands,score,rate,average FROM player_profiles WHERE qq=?",
+        row = db.execute("SELECT name,hands,score,rate,average,diamonds FROM player_profiles WHERE qq=?",
                          (qq,)).fetchone()
     if row is None:
         return None
-    return dict(name=player_name(row[0]), hands=row[1], score=row[2], rate=row[3], average=row[4])
+    return dict(name=player_name(row[0]), hands=row[1], score=row[2], rate=row[3], average=row[4], diamonds=row[5])
 
 
 def victory_tier(result, blind):

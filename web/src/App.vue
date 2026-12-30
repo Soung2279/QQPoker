@@ -8,13 +8,18 @@ import Card from './Card.vue'
 import Actions from './Actions.vue'
 import Entry from './Entry.vue'
 import Avatar from './Avatar.vue'
+import FramePicker from './FramePicker.vue'
 import GroupChat from './GroupChat.vue'
 import {
-  connect, table as t, status, toast, notify, rounds, send, sound, effect, motion,
+  connect, rejoin, loginError, table as t, status, toast, notify, rounds, send, sound, effect, motion,
   mine, ownQQ, people, ranking, avatarStyle, fmt, signed, averageScore, independent, changeAccount, chat, listening, remote, invitation, reaction
 } from './game'
 
 const panel = ref('')
+const rankedPlayers = computed(()=>ranking.value.map(row=>{
+  const seat = people.value.find(player=>player.id===row.id)
+  return seat ? {...row, frame:seat.frame, diamonds:seat.diamonds} : row
+}))
 const board = ref<InstanceType<typeof Board>>()
 const name = ref('')
 const avatar = ref(0)
@@ -27,6 +32,7 @@ const chatOpen = ref(false)
 const showChat = computed(()=>!!t.value?.me.member && playing.value && !!chat.value.length)
 const chatTitle = computed(()=>showChat.value?(chatOpen.value?'收起群聊':'展开群聊'):listening.value?'等待群消息':'正在连接群聊')
 watch(showChat, visible=>{ if(!visible) chatOpen.value = false })
+watch(status, value=>{ if(value==='removed') panel.value='' })
 function toggleChat(){
   if (!chat.value.length) return notify(chatTitle.value)
   chatOpen.value = !chatOpen.value
@@ -41,7 +47,7 @@ async function inviteLink(){
   link.value = await invitation()
 }
 const titles:Record<string,string> = {
-  profile:'个人资料', invite:'邀请入桌', bots:'管理陪练', settings:'牌桌设置',
+  frames:'头像框', profile:'个人资料', invite:'邀请入桌', bots:'管理陪练', settings:'牌桌设置',
   ranking:'积分排行', history:'牌局记录', guide:'牌型大小', events:'牌桌动态'
 }
 const guide = [
@@ -94,6 +100,9 @@ const clock = (time:number)=>new Date(time*1000).toLocaleTimeString('zh-CN',{hou
 const when = (d:string)=>new Date(d).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
 watch(()=>t.value?.phase, phase=>{
   if (phase==='result'&&!t.value?.watchOnly&&['history','ranking'].includes(panel.value)) send(panel.value)
+})
+watch(()=>t.value?.weeklyDue, ()=>{
+  if(panel.value==='ranking' && !t.value?.watchOnly) send('ranking')
 })
 watch(reaction,event=>{
   if(event?.item==='tip' && panel.value==='ranking') send('ranking')
@@ -172,9 +181,10 @@ onMounted(()=>{
               <button v-if="canAdd" class="wide secondary" @click="addBot"><Bot/>添加一位陪练</button>
               <button v-if="bots.length" class="row full" @click="open('bots')">管理陪练<ChevronRight/></button>
             </template>
+            <FramePicker v-else-if="panel==='frames' && t.framePrices" :table="t"/>
             <template v-else-if="panel==='profile'">
               <div v-if="t.me.member" class="member-profile">
-                <Avatar :avatar="t.me.avatar" :photo="t.me.photo" :score="t.me.score"/>
+                <Avatar :avatar="t.me.avatar" :photo="t.me.photo" :frame="t.me.frame" :diamonds="t.me.diamonds"/>
                 <strong>{{t.me.name}}</strong>
                 <small>QQ {{ownQQ}} · 群名片与头像已同步</small>
               </div>
@@ -182,6 +192,7 @@ onMounted(()=>{
                 <span>总场数<b>{{fmt(t.me.hands)}}</b></span><span>总得分<b>{{signed(t.me.score)}}</b></span>
                 <span>场均收益<b>{{averageScore(t.me.average)}}</b></span><span>平均回报率<b>{{t.me.rate.toFixed(2)}}%</b></span>
               </div>
+              <p class="hint"><strong>可用钻石 {{fmt(t.me.diamonds ?? 0)}} 颗</strong> · 每周日北京时间 10:00，每满 10,000 筹码兑换 1 颗钻石，随后所有账户筹码重置为 5,000，欠款清零。</p>
               <p class="hint">共获胜 {{fmt(t.me.wins)}} 场。翻出公牌并结算计一场，翻牌前结束只计得分。平均回报率按每场投入 ÷ 净得分取平均，零分算 0%。</p>
               <form v-if="!t.me.member" @submit.prevent="edit">
                 <label for="name">昵称</label>
@@ -200,7 +211,7 @@ onMounted(()=>{
             </template>
             <template v-else-if="panel==='bots'">
               <div v-for="b in bots" :key="b.id" class="row">
-                <Avatar :avatar="b.avatar" :score="b.score"/><strong>{{b.name}}</strong><span class="value">{{fmt(b.stack)}}</span>
+                <Avatar :avatar="b.avatar" :frame="b.frame"/><strong>{{b.name}}</strong><span class="value">{{fmt(b.stack)}}</span>
                 <button class="push" :disabled="b.leaving||!mine" @click="send('removeBot',{id:b.id})">
                   <Minus v-if="!b.leaving" :size="16"/>{{b.leaving?'本手后离座':'移除'}}
                 </button>
@@ -209,7 +220,7 @@ onMounted(()=>{
               <button class="wide primary" :disabled="!canAdd" @click="addBot"><Plus/>添加陪练</button>
             </template>
             <template v-else-if="panel==='settings'">
-              <button class="row full" @click="open('profile')"><Avatar :avatar="t.me.avatar" :photo="t.me.photo" :score="t.me.score"/><b class="clip-name">{{t.me.name}}</b><ChevronRight/></button>
+              <button class="row full" @click="open('profile')"><Avatar :avatar="t.me.avatar" :photo="t.me.photo" :frame="t.me.frame" :diamonds="t.me.diamonds"/><b class="clip-name">{{t.me.name}}</b><ChevronRight/></button>
               <button class="row full" :disabled="!!mine?.active" @click="switchPlayer"><Users/>{{t.me.member?'切换账号':'使用 QQ 号入桌'}}<ChevronRight/></button>
               <div class="row"><span>游戏音效</span><button class="toggle" :class="{on:sound}" @click="toggleSound" aria-label="游戏音效" role="switch" :aria-checked="sound"/></div>
               <div class="row"><span>牌桌动画</span><button class="toggle" :class="{on:motion}" @click="toggleMotion" aria-label="牌桌动画" role="switch" :aria-checked="motion"/></div>
@@ -229,8 +240,8 @@ onMounted(()=>{
             </template>
             <template v-else-if="panel==='ranking'">
               <div class="blank" v-if="!ranking.length"><Trophy/>打完第一手后查看排名</div>
-              <div v-for="(p,i) in ranking" :key="p.id" class="row">
-                <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo" :score="p.score"/><b class="clip-name">{{p.name}}</b>
+              <div v-for="(p,i) in rankedPlayers" :key="p.id" class="row">
+                <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo" :frame="p.frame" :diamonds="p.diamonds"/><b class="clip-name">{{p.name}}</b>
                 <small>{{p.hands}} 场</small><strong class="push" :class="p.score>0?'plus':''">{{signed(p.score)}}</strong>
               </div>
               <p class="hint">总得分包含牌局净输赢和打赏收支，补充筹码不计入排名。</p>
@@ -264,7 +275,12 @@ onMounted(()=>{
       </div>
     </Transition>
     <div class="overlay" v-if="status!=='online' && status!=='entry'">
-      <div class="reconnect" v-if="status==='taken'">
+      <div class="reconnect" v-if="status==='removed'">
+        <Radio/>{{ loginError }}
+        <button class="primary" @click="rejoin"><RefreshCw/>重新入桌</button>
+        <button class="secondary" @click="switchPlayer">切换账号</button>
+      </div>
+      <div class="reconnect" v-else-if="status==='taken'">
         <Radio/>这个玩家正在另一个窗口使用
         <button class="primary" @click="connect()"><RefreshCw/>切回此窗口</button>
         <button class="secondary" @click="switchPlayer">切换账号</button>

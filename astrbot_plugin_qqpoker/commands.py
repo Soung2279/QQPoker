@@ -164,4 +164,4 @@ class PokerCommands:
             return "这位玩家还没有德州牌局记录。"
         return (f"♠ {row['name']} 的德州战绩\n场次数：{row['hands']} 场\n"
                 f"当前总得分：{row['score']}\n场均收益：{row['average']:.2f}\n"
-                f"得分平均回报率：{row['rate']:.2f}%")
+                f"得分平均回报率：{row['rate']:.2f}%\n可用钻石：{row['diamonds']} 颗")

@@ -17,6 +17,12 @@ const amount = ref<number|string>(1000)
 const valid = computed(()=>typeof amount.value==='number' && Number.isSafeInteger(amount.value)
   && amount.value>0 && amount.value<=limit.value)
 const canTip = computed(()=>!self.value && !!mine.value && props.player.canReceiveTip)
+const confirmation = ref<HTMLDialogElement>()
+const confirmAfter = ref(0)
+const sending = ref(false)
+const secondsLeft = computed(()=>Math.max(0,Math.ceil((tip.value?.expires ?? 0)-now.value)))
+const readyToSend = computed(()=>canTip.value && valid.value && secondsLeft.value>0
+  && status.value==='online' && !cooldown.value && !sending.value)
 let requested = false
 function startTip(){
   requested=true
@@ -24,13 +30,23 @@ function startTip(){
   send('tipStart',{target:props.player.id})
 }
 function cancelTip(){
+  confirmation.value?.close()
   if(requested && status.value==='online') send('tipCancel',{target:props.player.id})
   requested=false
 }
+function reviewTip(){
+  if(!readyToSend.value || confirmation.value?.open) return
+  // Ignore a second tap at the same position as the first button.
+  confirmAfter.value = now.value + .5
+  confirmation.value?.showModal()
+}
 function confirmTip(){
-  if(!tip.value || !valid.value || cooldown.value) return
+  if(!confirmation.value?.open || !tip.value || !readyToSend.value || now.value<confirmAfter.value) return
+  sending.value = true
+  confirmation.value.close()
   send('reaction',{item:'tip',target:props.player.id,amount:amount.value,token:tip.value.token})
 }
+watch(tip,()=>{ sending.value=false })
 watch(reaction,event=>{
   if(event?.item==='tip' && event.sender===mine.value?.id){
     requested=false
@@ -59,7 +75,7 @@ function outside(e:PointerEvent){
   if(!(e.target as Element).closest('.player,.player-card,.self-stickers')) emit('close')
 }
 function escape(e:KeyboardEvent){
-  if(e.key!=='Escape') return
+  if(e.key!=='Escape' || confirmation.value?.open) return
   if(tip.value) cancelTip()
   else if(choosing.value && !props.quick) choosing.value=false
   else emit('close')
@@ -88,13 +104,13 @@ onUnmounted(()=>{
 <template>
   <section ref="panel" class="player-card" role="dialog" :aria-label="quick?'发送表情包':'玩家简介'">
     <div class="identity" v-if="!quick">
-      <Avatar :avatar="player.avatar" :photo="player.photo" :score="player.score"/>
+      <Avatar :avatar="player.avatar" :photo="player.photo" :frame="player.frame" :diamonds="player.diamonds"/>
       <strong dir="auto">{{player.name}}</strong>
       <button @click="emit('close')" aria-label="关闭简介"><X :size="18"/></button>
     </div>
-    <form v-if="tip && table" class="tip-form" @submit.prevent="confirmTip">
+    <form v-if="tip && table" class="tip-form" @submit.prevent="reviewTip">
       <div class="tip-head"><GiftIcon item="tip"/><strong>打赏红包</strong>
-        <small>剩余 {{Math.max(0,Math.ceil(tip.expires-now))}}s</small></div>
+        <small>剩余 {{secondsLeft}}s</small></div>
       <div class="amount">
         <button type="button" :disabled="limit<1000" :class="{picked:amount===1000}" @click="amount=1000">1,000 分</button>
         <input type="number" inputmode="numeric" aria-label="自定义打赏分数" placeholder="自定义分数"
@@ -104,8 +120,23 @@ onUnmounted(()=>{
       <p v-if="valid && mine && Number(amount)>mine.stack" class="warn">发送后剩余筹码 {{fmt(mine.stack-Number(amount))}}，本手另行结算。</p>
       <div class="profile-actions">
         <button type="button" @click="cancelTip">取消</button>
-        <button type="submit" class="confirm-tip" :disabled="!valid || !!cooldown">发送红包</button>
+        <button type="submit" class="confirm-tip" :disabled="!readyToSend">{{sending?'发送中…':'发送红包'}}</button>
       </div>
+      <dialog v-if="status==='online'" ref="confirmation" :key="tip.token" class="tip-review"
+        aria-labelledby="tip-title" aria-describedby="tip-recipient tip-amount">
+        <div class="tip-head">
+          <GiftIcon item="tip"/><strong id="tip-title">确认发送红包？</strong>
+          <button type="button" aria-label="取消打赏" @click="cancelTip"><X :size="18"/></button>
+        </div>
+        <p id="tip-recipient">发给 <bdi>{{player.name}}</bdi></p>
+        <strong id="tip-amount">{{fmt(Number(amount))}} 分</strong>
+        <p v-if="mine && Number(amount)>mine.stack" class="warn">发送后剩余筹码 {{fmt(mine.stack-Number(amount))}}，本手另行结算。</p>
+        <p>确认后立即扣款 · 剩余 {{secondsLeft}}s</p>
+        <div class="profile-actions">
+          <button type="button" autofocus @click="confirmation?.close()">返回修改</button>
+          <button type="button" class="confirm-tip" :disabled="!readyToSend || now<confirmAfter" @click="confirmTip">确认发送</button>
+        </div>
+      </dialog>
     </form>
     <template v-else-if="!quick">
       <div class="metrics">
@@ -116,6 +147,7 @@ onUnmounted(()=>{
       </div>
       <div class="profile-actions">
         <button v-if="self" @click="emit('open','profile')"><Pencil :size="16"/>个人资料</button>
+        <button v-if="self && table?.framePrices" @click="emit('open','frames')">头像框</button>
         <button v-if="player.bot" @click="emit('open','bots')"><Bot :size="16"/>管理陪练</button>
         <button class="send-gift" aria-label="表情" :aria-expanded="choosing"
           :disabled="(!!unavailable && !canTip) || !!cooldown" @click="choosing=!choosing">
@@ -169,6 +201,13 @@ onUnmounted(()=>{
 .tip-form .warn{color:#ffbf88}
 .tip-form .profile-actions{margin-top:14px}
 .profile-actions .confirm-tip{background:linear-gradient(#ff6146,#c0272c);color:#fff4ce}
+.tip-review{width:min(336px,92vw);padding:20px;border-radius:19px;border:1px solid #85b8ce59;
+  color:inherit;text-align:center;background:linear-gradient(145deg,#193952,#091b31 85%);box-shadow:0 16px 44px #020e2399}
+.tip-review::backdrop{background:#020d20ad;backdrop-filter:blur(4px)}
+.tip-review .tip-head{margin:0 0 16px;font-size:17px}
+.tip-review .tip-head button{margin-left:auto;padding:5px;color:#c5dbee}
+.tip-review bdi{font-size:16px;font-weight:600;color:white;overflow-wrap:anywhere}
+#tip-amount{display:block;font-size:30px;color:var(--gold);margin:4px 0 10px;overflow-wrap:anywhere}
 .gift-tray button:hover,.gift-tray button:focus-visible{background:#a3daff21;color:var(--gold)}
 .gift-tray button:hover svg{transform:rotate(-12deg) scale(1.12);transition:transform .18s}
 </style>

@@ -70,13 +70,13 @@ class CommandTest(unittest.TestCase):
         table.start()
         table.act("raise", 800)
         table.act("fold")
-        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=0, score=20, rate=0, average=0))
+        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=0, score=20, rate=0, average=0, diamonds=0))
         table.finish()
         table.act("call")
         table.act("call")
         table.act("raise", 20)
         table.act("fold")
-        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=40, rate=100, average=20))
+        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=40, rate=100, average=20, diamonds=0))
         store.db.execute("DROP VIEW player_profiles")
         store.db.execute("ALTER TABLE players DROP COLUMN counted_score")
         store.db.execute("ALTER TABLE players DROP COLUMN rate_sum")
@@ -86,8 +86,8 @@ class CommandTest(unittest.TestCase):
         store.db.close()
         migrated = Store(path)
         self.addCleanup(migrated.db.close)
-        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=40, rate=100, average=20))
-        self.assertEqual(stats(path, OTHER), dict(name="B", hands=1, score=-40, rate=-100, average=-20))
+        self.assertEqual(stats(path, PLAYER), dict(name="A", hands=1, score=40, rate=100, average=20, diamonds=0))
+        self.assertEqual(stats(path, OTHER), dict(name="B", hands=1, score=-40, rate=-100, average=-20, diamonds=0))
         self.assertEqual([r[0] for r in migrated.db.execute("SELECT invested FROM results")],
                          [20, 20, 20, 20])
 
@@ -109,7 +109,7 @@ class CommandTest(unittest.TestCase):
         migrated = Store(path)
         self.addCleanup(migrated.db.close)
         profile = migrated.find(token).profile()
-        expected = dict(name="A", hands=2, score=9990, rate=-100, average=5)
+        expected = dict(name="A", hands=2, score=9990, rate=-100, average=5, diamonds=0)
         self.assertEqual({key: profile[key] for key in expected}, expected)
         self.assertEqual(stats(path, PLAYER), expected)
 
@@ -118,7 +118,7 @@ class CommandTest(unittest.TestCase):
         store = Store(path)
         self.addCleanup(store.db.close)
         store.sync_roster({PLAYER:"新玩家", OTHER:"没玩过"})
-        self.assertEqual(stats(path, OTHER), dict(name="没玩过", hands=0, score=0, rate=0, average=0))
+        self.assertEqual(stats(path, OTHER), dict(name="没玩过", hands=0, score=0, rate=0, average=0, diamonds=0))
         self.assertEqual(store.ranking(), [])
         player, token = store.login_qq(PLAYER, "新玩家")
         for i, (cost, net) in enumerate([(20, 5), (10, -10), (8, 0)], 1):
@@ -130,7 +130,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((fresh.id, fresh.name, fresh.stack, fresh.hands, fresh.score, fresh.wins),
                          (player.id, "改名", 995, 3, -5, 1))
         self.assertEqual(fresh.profile()["rate"], 100)
-        self.assertEqual(stats(path, PLAYER), dict(name="改名", hands=3, score=-5, rate=100, average=-5 / 3))
+        self.assertEqual(stats(path, PLAYER), dict(name="改名", hands=3, score=-5, rate=100, average=-5 / 3, diamonds=0))
         self.assertEqual(store.db.execute("SELECT count(*) FROM credits").fetchone()[0], 2)
         self.assertEqual(store.db.execute("SELECT count(*) FROM player_profiles").fetchone()[0], 2)
 
@@ -153,12 +153,12 @@ class CommandClientTest(unittest.IsolatedAsyncioTestCase):
         store.db.close()
         command = Command("stats", PLAYER, PLAYER)
         self.assertEqual(await self.commands.query(command),
-                         "♠ 群名片 的德州战绩\n场次数：42 场\n当前总得分：-5\n场均收益：-0.12\n得分平均回报率：7.14%")
+                         "♠ 群名片 的德州战绩\n场次数：42 场\n当前总得分：-5\n场均收益：-0.12\n得分平均回报率：7.14%\n可用钻石：0 颗")
         self.assertIn("还没有", await self.commands.query(Command("stats", OTHER, OTHER)))
 
     async def test_query_limit_is_per_sender_including_simultaneous_messages(self):
         c = self.commands
-        c.lookup = AsyncMock(return_value=dict(name="玩家", hands=1, score=10, rate=100, average=10))
+        c.lookup = AsyncMock(return_value=dict(name="玩家", hands=1, score=10, rate=100, average=10, diamonds=0))
         a, b = Command("stats", PLAYER, OTHER), Command("stats", OTHER, PLAYER)
         clock = Mock()
         with patch("astrbot_plugin_qqpoker.commands.time", clock):

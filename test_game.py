@@ -1,15 +1,18 @@
+import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from pokerkit import HandHistory
 
 from server import make_app
 from store import Store
-from table import Table
+from table import RejoinRequired, Table
 
 
 class TableTest(unittest.TestCase):
@@ -21,6 +24,131 @@ class TableTest(unittest.TestCase):
     def add(self):
         p, _ = self.store.login(None)
         return self.table.connect(p)
+
+    def test_frame_redemption_is_permanent_and_charged_once(self):
+        t = self.table
+        player, token = self.store.login_qq("111111", "小麦")
+        with self.store.db as db:
+            db.execute("UPDATE players SET score=60000, diamonds=6 WHERE id=?", (player.id,))
+        p = t.connect(self.store.find(token))
+        other = self.add()
+        self.assertEqual(p.frame, "base")
+        with self.assertRaises(ValueError):
+            t.command(p, dict(type="equipFrame", frame="high"))
+        for invalid in (None, [], "special"):
+            with self.assertRaises(ValueError):
+                t.command(p, dict(type="redeemFrame", frame=invalid))
+        for frame, remaining in (("low", 5), ("medium", 3), ("high", 0)):
+            for _ in range(2):
+                t.command(p, dict(type="redeemFrame", frame=frame, price=0))
+                self.assertEqual((p.frame, p.diamonds), (frame, remaining))
+                self.assertEqual(t.view(other)["seats"][0]["frame"], frame)
+        with self.assertRaisesRegex(ValueError, "钻石不足"):
+            t.command(other, dict(type="redeemFrame", frame="low"))
+        self.assertEqual(t.view(other)["ownedFrames"], [])
+        t.command(p, dict(type="equipFrame", frame="base"))
+        t.command(p, dict(type="equipFrame", frame="medium"))
+        saved = self.store.find(token)
+        self.assertEqual(saved.owned_frames, ["low", "medium", "high"])
+        self.assertEqual((saved.frame, saved.diamonds, saved.score, saved.stack), ("medium", 0, 60000, 1000))
+        self.assertEqual(self.store.ranking()[0]["frame"], "medium")
+
+    def test_weekly_settlement_at_beijing_sunday_ten_and_restart(self):
+        sunday = 1798941600  # 2027-01-03 10:00 UTC+8
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "weekly.db"
+        with patch("table.time.time", return_value=sunday - 1) as clock:
+            store = Store(path)
+            self.addCleanup(store.db.close)
+            table = Table(store)
+            player, token = store.login_qq("111111", "小麦")
+            exact_player, exact = store.login(None)
+            below_player, below = store.login(None)
+            zero_player, zero = store.login(None)
+            debtor, negative = store.login(None)
+            with store.db as db:
+                db.executemany("UPDATE players SET stack=?, score=? WHERE id=?",
+                               [(25321, 80, player.id), (10000, 120, exact_player.id), (9999, -30, below_player.id)])
+                db.execute("UPDATE players SET stack=0 WHERE id=?", (zero_player.id,))
+                db.execute("UPDATE players SET stack=0, debt=15000, diamonds=4 WHERE id=?", (debtor.id,))
+            live = table.connect(store.find(token))
+            waiting = table.connect(store.find(negative))
+            before = [(p["id"], p["score"]) for p in store.ranking()]
+            table.tick()
+            self.assertEqual((live.stack, live.diamonds), (25321, 0))
+            clock.return_value = sunday
+            self.assertTrue(table.tick())
+            self.assertEqual((live.stack, live.diamonds), (5000, 2))
+            self.assertEqual(table.view(live)["seats"][0]["diamonds"], 2)
+            self.assertEqual((store.find(exact).stack, store.find(exact).diamonds), (5000, 1))
+            self.assertEqual((store.find(below).stack, store.find(below).diamonds), (5000, 0))
+            self.assertEqual((store.find(zero).stack, store.find(zero).diamonds), (5000, 0))
+            self.assertEqual((waiting.stack, waiting.diamonds), (5000, 4))
+            self.assertEqual(store.find(negative).profile(), waiting.profile())
+            self.assertIn(waiting, table.ready())
+            self.assertEqual([(p["id"], p["score"]) for p in store.ranking()], before)
+            self.assertTrue(store.set_chips(player.id, 5000, 10500))
+            store.db.close()
+            reopened = Store(path)
+            self.addCleanup(reopened.db.close)
+            Table(reopened)
+            self.assertEqual(reopened.find(token).stack, 10500)
+            clock.return_value = sunday + 7 * 86400 + 14 * 3600  # Monday 00:00
+            Table(reopened)
+            self.assertEqual(reopened.find(token).stack, 10500)
+            clock.return_value = sunday + 14 * 86400 + 3600
+            Table(reopened)
+            self.assertEqual([r[0] for r in reopened.db.execute(
+                "SELECT scheduled FROM weekly_settlements ORDER BY scheduled")],
+                [sunday, sunday + 14 * 86400])
+            saved = reopened.find(token)
+            self.assertEqual((saved.stack, saved.diamonds, saved.score), (5000, 3, 80))
+
+    def test_weekly_retry_allows_join_but_blocks_dealing(self):
+        store = self.store
+        sunday = 1798941600
+        _, token = store.login(None)
+        with store.db as db:
+            db.execute("DELETE FROM weekly_settlements")
+            db.execute("UPDATE players SET stack=25000")
+            db.execute("""CREATE TRIGGER simulate_failure BEFORE UPDATE OF diamonds ON players
+                          BEGIN SELECT raise(ABORT, 'busy'); END""")
+        with patch("table.time.time", return_value=sunday + 3600) as clock:
+            with self.assertRaises(sqlite3.IntegrityError):
+                store.settle_weekly(sunday)
+            self.assertFalse(store.weekly_completed(sunday))
+            store.db.execute("DROP TRIGGER simulate_failure")
+            with patch.object(store, "settle_weekly", side_effect=sqlite3.OperationalError("busy")), \
+                    self.assertLogs(level="ERROR"):
+                table = Table(store)
+            live = table.connect(store.find(token))
+            table.connect(store.login(None)[0])
+            self.assertTrue(table.view(live)["settling"])
+            table.start()
+            self.assertIsNone(table.hand)
+            clock.return_value += 1
+            table.tick()
+            self.assertFalse(table.view(live)["settling"])
+            self.assertEqual((live.stack, live.diamonds), (5000, 2))
+            clock.return_value += 3
+            table.tick()
+            self.assertIsNotNone(table.hand)
+
+    def test_weekly_settlement_waits_for_active_hand(self):
+        table = self.table
+        small, big = self.add(), self.add()
+        with self.store.db as db:
+            db.execute("UPDATE players SET stack=10000")
+        small.stack = big.stack = 10000
+        table.start()
+        with patch("table.time.time", return_value=table.weekly_due):
+            table.deadline = table.weekly_due + 10
+            table.tick()
+            self.assertEqual((small.stack, big.stack), (10000, 10000))
+            table.act("fold")
+            self.assertEqual((small.stack, small.diamonds, small.score), (5000, 0, -10))
+            self.assertEqual((big.stack, big.diamonds, big.score), (5000, 1, 10))
+            self.assertEqual(table.view(big)["me"]["diamonds"], 1)
+            self.assertEqual(self.store.history(big.id)[0]["delta"], 10)
 
     def test_refill_only_at_zero_keeps_score_and_survives_relogin(self):
         p, token = self.store.login(None)
@@ -293,6 +421,123 @@ class TableTest(unittest.TestCase):
         self.assertEqual(a.profile()["rate"], 0)
         self.assertEqual(sum(p.score for p in (a,b,c)), 0)
 
+    def test_kick_folds_in_order_and_releases_only_after_settlement(self):
+        t = self.table
+        a, b, c, d = [self.add() for _ in range(4)]
+        t.start()
+        actor = t.hand.actor
+        self.assertIs(actor, d)
+        t.begin_tip(c, a.id)
+        t.kick(a)
+        self.assertIsNone(t.tip_pair)
+        self.assertNotIn(a.id, t.online)
+        self.assertIs(t.hand.actor, d)
+        with self.assertRaises(RejoinRequired):
+            t.connect(a, manual=True)
+        with self.assertRaises(ValueError):
+            t.command(a, dict(type="join"))
+        t.kick(d)
+        self.assertEqual(t.hand.folded, {a.id, d.id})
+        self.assertIs(t.hand.actor, c)
+        self.assertIn(a, t.seats)
+        t.act("fold")
+        self.assertTrue(t.hand.summary)
+        self.assertNotIn(a, t.seats)
+        self.assertNotIn(d, t.seats)
+        self.assertEqual(sum(p.stack for p in (a, b, c, d)), 4000)
+        t.finish()
+        self.assertEqual(set(p.id for p in t.hand.players), {b.id, c.id})
+        with self.assertRaises(RejoinRequired):
+            t.connect(a)
+        t.connect(a, manual=True)
+        self.assertTrue(t.watching(a))
+
+    def test_kick_all_in_preserves_pot_and_history(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        t.act("raise", 1000)
+        t.kick(a)
+        t.act("call")
+        self.assertEqual(len(t.hand.board), 5)
+        self.assertNotIn(a.id, t.hand.folded)
+        self.assertNotIn(a, t.seats)
+        self.assertEqual(a.stack + b.stack, 2000)
+        self.assertEqual(len(self.store.history(a.id)), 1)
+
+    def test_kick_waiting_and_watching_releases_queue_immediately(self):
+        t = self.table
+        self.add()
+        self.add()
+        t.start()
+        watchers = [self.add() for _ in range(8)]
+        first, second = self.add(), self.add()
+        t.kick(first)
+        self.assertEqual(t.queue, [second])
+        t.kick(watchers[0])
+        self.assertNotIn(watchers[0], t.seats)
+        self.assertIn(second, t.seats)
+        self.assertTrue(t.watching(second))
+        self.assertFalse(t.leaving)
+        self.assertEqual(t.hand.version, 1)
+
+    def test_offline_limit_while_paused_and_manual_return(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        with patch("table.time.time", return_value=100) as clock:
+            t.disconnect(a)
+            t.disconnect(b)
+            clock.return_value = 700
+            self.assertFalse(t.tick())
+            self.assertIsNotNone(t.paused_since)
+            clock.return_value = 700.01
+            self.assertTrue(t.tick())
+            self.assertTrue(t.hand.summary)
+            self.assertFalse(t.people())
+            self.assertFalse(t.offline)
+            self.assertFalse(t.forced)
+            for p in (a, b):
+                with self.assertRaises(RejoinRequired):
+                    t.connect(p)
+            t.finish()
+            self.assertIsNone(t.hand)
+            t.connect(a, manual=True)
+            self.assertEqual(t.people(), [a])
+
+    def test_offline_limit_spans_hands_resets_on_return_and_excludes_online_away(self):
+        t = self.table
+        a, b, c = self.add(), self.add(), self.add()
+        t.start()
+        t.command(c, dict(type="away"))
+        t.disconnect(b)
+        t.offline[b.id] -= 590
+        t.connect(b)
+        t.disconnect(b)
+        t.offline[b.id] -= 20
+        t.act("fold")
+        t.act("fold")
+        t.finish()
+        self.assertIn(b, t.hand.players)
+        t.offline[b.id] -= 581
+        t.tick()
+        self.assertNotIn(b.id, t.room_sessions)
+        self.assertIn(c.id, t.away)
+        self.assertIn(c.id, t.online)
+
+    def test_late_reconnect_before_timer_cannot_reclaim_an_expired_turn(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        t.disconnect(a)
+        t.offline[a.id] -= 601
+        with self.assertRaises(RejoinRequired):
+            t.connect(a)
+        self.assertIn(a.id, t.hand.folded)
+        self.assertTrue(t.hand.summary)
+        self.assertEqual(t.people(), [b])
+        self.assertTrue(self.store.requires_rejoin(a.id))
+
     def test_reaction_limits_survive_a_rejoin(self):
         t = self.table
         a, b = self.add(), self.add()
@@ -303,6 +548,7 @@ class TableTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 t.react(a, invalid)
         with patch("table.time") as clock:
+            clock.time.return_value = 100
             clock.monotonic.return_value = 1
             t.react(a, data)
             t.disconnect(a)
@@ -444,6 +690,41 @@ def read_until(ws, test):
 
 
 class LocalAdminTest(unittest.TestCase):
+    def test_kick_invalidates_automatic_reconnect_and_stale_admin_requests(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"
+        app = make_app(path, bridge_url="http://127.0.0.1:0")
+        origin = "http://127.0.0.1:8765"
+        with TestClient(app, base_url=origin, client=("127.0.0.1", 51234)) as client:
+            with client.websocket_connect("/ws") as ws:
+                ws.send_json(dict(type="hello"))
+                token = ws.receive_json()["token"]
+                pid = ws.receive_json()["me"]["id"]
+                url = f"/admin/players/{pid}/kick"
+                snapshot = client.get("/admin/players").json()
+                body = dict(instance=snapshot["instance"], hand=None, session=snapshot["players"][0]["session"])
+                self.assertEqual(client.post(url, json=body).status_code, 403)
+                client.headers["Origin"] = origin
+                for change in ({"hand": 1}, {"instance": "old"}, {"session": "old"}):
+                    self.assertEqual(client.post(url, json=body | change).status_code, 409)
+                self.assertEqual(client.post(url, json=body).status_code, 200)
+                with self.assertRaises(WebSocketDisconnect) as closed:
+                    ws.receive_json()
+                self.assertEqual(closed.exception.code, 4002)
+                self.assertEqual(client.post(url, json=body).status_code, 409)
+            with client.websocket_connect("/ws") as ws:
+                ws.send_json(dict(type="hello", token=token, manual=True))
+                self.assertEqual(ws.receive_json()["token"], token)
+                self.assertEqual(ws.receive_json()["me"]["id"], pid)
+                self.assertEqual(client.post(url, json=body).status_code, 409)
+                body["session"] = client.get("/admin/players").json()["players"][0]["session"]
+                self.assertEqual(client.post(url, json=body).status_code, 200)
+        with TestClient(make_app(path, bridge_url="http://127.0.0.1:0")) as client:
+            with client.websocket_connect("/ws") as ws:
+                ws.send_json(dict(type="hello", token=token))
+                with self.assertRaises(WebSocketDisconnect) as closed:
+                    ws.receive_json()
+                self.assertEqual(closed.exception.code, 4002)
+
     def test_only_local_current_balance_can_trigger_restart(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "poker.sqlite3"
         store = Store(path)
@@ -480,6 +761,31 @@ class LocalAdminTest(unittest.TestCase):
 
 
 class WebSocketTest(unittest.TestCase):
+    def test_join_during_startup_settlement(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "game.sqlite3"
+        store = Store(path)
+        p, token = store.login(None)
+        store.set_chips(p.id, 1000, 21700)
+        store.db.close()
+        release = threading.Event()
+        settle = Store.settle_weekly
+
+        def delayed(store, scheduled):
+            if not release.wait(5):
+                raise TimeoutError("Room did not open during settlement")
+            return settle(store, scheduled)
+
+        with patch("table.time.time", return_value=1798945200), patch.object(Store, "settle_weekly", delayed):
+            with TestClient(make_app(path, bridge_url="http://127.0.0.1:0")) as client, client.websocket_connect("/ws") as ws:
+                ws.send_json(dict(type="hello", token=token))
+                ws.receive_json()
+                waiting = ws.receive_json()
+                release.set()
+                self.assertTrue(waiting["settling"])
+                self.assertEqual(waiting["phase"], "idle")
+                ready = read_until(ws, lambda s: not s["settling"])
+                self.assertEqual((ready["me"]["stack"], ready["me"]["diamonds"]), (5000, 2))
+
     def test_two_sessions_reconnect_and_reopen_database(self):
         with tempfile.TemporaryDirectory() as folder:
             db = Path(folder) / "game.sqlite3"

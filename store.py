@@ -5,17 +5,30 @@ import json
 import secrets
 import sqlite3
 import time
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from astrbot_plugin_qqpoker.records import round_stats
 from hand import replay_investments
 
+FRAME_PRICES = {"low": 1, "medium": 2, "high": 3}
+DIAMOND_COST = 10_000
+WEEKLY_STACK = 5_000
+WEEK = 7 * 86400
+# The first Sunday after the Unix epoch at 10:00 Beijing time (02:00 UTC).
+SUNDAY_10 = 3 * 86400 + 2 * 3600
 BUY_IN = 1000
 REFILL = 2000
 DAILY_REFILLS = 3
 TIP_ALLOWANCE = 3000
 NAMES = ("阿柴", "赤狐", "小麦", "大熊", "夜枭", "阿灰", "团子", "阿狸", "栗子")
+
+
+def weekly_settlement_time(now):
+    """Sunday 10:00 of the current Monday–Sunday week in Beijing."""
+    monday = SUNDAY_10 - (6 * 24 + 10) * 3600
+    return SUNDAY_10 + ((int(now) - monday) // WEEK) * WEEK
 
 
 def refill_day(now):
@@ -33,6 +46,9 @@ class Player:
     hands: int = 0
     wins: int = 0
     qq: str | None = field(default=None, repr=False)
+    diamonds: int = 0
+    frame: str = "base"
+    owned_frames: list[str] = field(default_factory=list, init=False)
     photo: str | None = field(default=None, init=False)
     counted_score: int = field(default=0, init=False)
     rate_sum: float = field(default=0.0, init=False)
@@ -50,13 +66,14 @@ class Player:
         rated = self.hands - self.rate_base
         return dict(id=self.id, name=self.name, avatar=self.avatar, bot=self.bot,
                     member=self.qq is not None, photo=self.photo,
-                    stack=self.stack, score=self.score, hands=self.hands, wins=self.wins,
+                    stack=self.stack, frame=self.frame, diamonds=self.diamonds, score=self.score, hands=self.hands, wins=self.wins,
                     average=self.counted_score / self.hands if self.hands else 0.0,
                     rate=self.rate_sum / rated if rated > 0 else 0.0)
 
 
 class Store:
     def __init__(self, path: Path, photos=None):
+        self.path = path
         self.photos = photos
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
@@ -69,6 +86,9 @@ class Store:
                 score INTEGER DEFAULT 0, hands INTEGER DEFAULT 0, wins INTEGER DEFAULT 0,
                 rate_sum REAL NOT NULL DEFAULT 0, rate_base INTEGER NOT NULL DEFAULT 0,
                 counted_score INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS weekly_settlements(
+                scheduled INTEGER PRIMARY KEY, completed TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE IF NOT EXISTS hands(
                 id INTEGER PRIMARY KEY, ended TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -106,6 +126,13 @@ class Store:
                                    ((amount, row["id"], p["id"]) for p, amount in
                                     zip(players, amounts, strict=True) if p["id"] > 0))
             columns = {row["name"] for row in db.execute("PRAGMA table_info(players)")}
+            if "diamonds" not in columns:
+                db.execute("ALTER TABLE players ADD COLUMN diamonds INTEGER NOT NULL DEFAULT 0 CHECK(diamonds >= 0)")
+            if "frame" not in columns:
+                db.execute("ALTER TABLE players ADD COLUMN frame TEXT NOT NULL DEFAULT 'base'")
+                db.execute("ALTER TABLE players ADD COLUMN owned_frames TEXT NOT NULL DEFAULT '[]'")
+            if "requires_rejoin" not in columns:
+                db.execute("ALTER TABLE players ADD COLUMN requires_rejoin INTEGER NOT NULL DEFAULT 0")
             if "rate_sum" not in columns:
                 db.execute("ALTER TABLE players ADD COLUMN rate_sum REAL NOT NULL DEFAULT 0")
                 # Only reclassify existing results. Never replay a payout or a credit.
@@ -127,13 +154,33 @@ class Store:
                         FROM results r JOIN hands h ON r.hand=h.id
                         WHERE r.player=p.id AND json_array_length(h.summary,'$.board')>=3
                     )""")
-            if not {"rate_sum", "rate_base", "counted_score"} <= columns:
+            if not {"rate_sum", "rate_base", "counted_score", "diamonds"} <= columns:
                 db.execute("DROP VIEW IF EXISTS player_profiles")
             db.execute("""
                 CREATE VIEW IF NOT EXISTS player_profiles AS
                 SELECT qq,name,hands,score,coalesce(rate_sum / nullif(hands-rate_base,0),0.0) AS rate,
-                       coalesce(1.0 * counted_score / nullif(hands,0),0.0) AS average
+                       coalesce(1.0 * counted_score / nullif(hands,0),0.0) AS average, diamonds
                 FROM players WHERE qq IS NOT NULL""")
+
+    def weekly_completed(self, scheduled):
+        return self.db.execute("SELECT 1 FROM weekly_settlements WHERE scheduled=?",
+                               (scheduled,)).fetchone() is not None
+
+    def settle_weekly(self, scheduled):
+        # The unique marker and all conversions commit or roll back together.
+        # File-backed tables run this on a worker with its own SQLite connection.
+        connection = nullcontext(self.db) if self.path == Path(":memory:") else closing(sqlite3.connect(self.path))
+        with connection as db, db:
+            marker = db.execute("INSERT OR IGNORE INTO weekly_settlements(scheduled) VALUES(?)",
+                                (scheduled,))
+            if not marker.rowcount:
+                return {}
+            rows = db.execute("""
+                UPDATE players SET diamonds=diamonds + max(stack - debt, 0) / ?,
+                                   stack=?, debt=0
+                RETURNING id, stack, diamonds
+            """, (DIAMOND_COST, WEEKLY_STACK)).fetchall()
+        return {pid: (balance, diamonds) for pid, balance, diamonds in rows}
 
     def find(self, token):
         if not isinstance(token, str) or len(token) != 43:
@@ -189,6 +236,7 @@ class Store:
     def _player(self, row):
         p = Player(**{key: row[key] for key, f in Player.__dataclass_fields__.items() if f.init})
         p.stack -= row["debt"]
+        p.owned_frames = json.loads(row["owned_frames"])
         p.counted_score = row["counted_score"]
         p.rate_sum = row["rate_sum"]
         p.rate_base = row["rate_base"]
@@ -207,12 +255,40 @@ class Store:
             db.execute("UPDATE players SET name=?,avatar=? WHERE id=?", (name, avatar, player.id))
         player.name, player.avatar = name, avatar
 
+    def set_frame(self, player, frame, *, redeem):
+        if not isinstance(frame, str) or (frame != "base" and frame not in FRAME_PRICES):
+            raise ValueError("请选择有效的头像框")
+        with self.db as db:
+            db.execute("BEGIN IMMEDIATE")
+            diamonds, owned = db.execute("SELECT diamonds, owned_frames FROM players WHERE id=?",
+                                         (player.id,)).fetchone()
+            frames = json.loads(owned)
+            if frame != "base" and frame not in frames:
+                if not redeem:
+                    raise ValueError("请先兑换此头像框")
+                price = FRAME_PRICES[frame]
+                if diamonds < price:
+                    raise ValueError("钻石不足")
+                diamonds -= price
+                frames.append(frame)
+            db.execute("UPDATE players SET diamonds=?, owned_frames=?, frame=? WHERE id=?",
+                       (diamonds, json.dumps(frames), frame, player.id))
+        player.diamonds, player.owned_frames, player.frame = diamonds, frames, frame
+
     def accounts(self):
         rows = self.db.execute("""
             SELECT id, name, qq, avatar, stack - debt AS stack
             FROM players ORDER BY qq IS NULL, id
         """)
         return [dict(row) for row in rows]
+
+    def requires_rejoin(self, player_id):
+        return bool(self.db.execute("SELECT requires_rejoin FROM players WHERE id=?",
+                                    (player_id,)).fetchone()[0])
+
+    def set_rejoin(self, player_id, required):
+        with self.db as db:
+            db.execute("UPDATE players SET requires_rejoin=? WHERE id=?", (required, player_id))
 
     def set_chips(self, player_id, expected, amount):
         """Replace the net balance only if it still matches the editor's snapshot."""

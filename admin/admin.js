@@ -2,6 +2,7 @@ const $ = selector => document.querySelector(selector)
 const format = amount => amount.toLocaleString('en-US')
 const pageSize = 12
 const dialog = $('dialog')
+const kickDialog = $('#kickDialog')
 const chips = $('#chips')
 let snapshot
 let editing
@@ -23,7 +24,7 @@ function notice(message = '', error = false) {
 function lock(value) {
   busy = value
   $('#refresh').disabled = busy
-  document.querySelectorAll('.edit').forEach(button => { button.disabled = busy })
+  document.querySelectorAll('.controls button').forEach(button => { button.disabled = busy })
 }
 
 function identity(container, player) {
@@ -42,7 +43,9 @@ function render() {
   if (!snapshot) return
   const query = $('#search').value.trim().toLowerCase()
   const results = snapshot.players.filter(player => {
-    if (filter !== 'all' && (filter === 'qq') !== Boolean(player.qq)) return false
+    if (filter === 'room' && !player.session) return false
+    if (filter === 'qq' && !player.qq) return false
+    if (filter === 'guest' && player.qq) return false
     return [player.name, player.qq || '', String(player.id)].some(value => value.toLowerCase().includes(query))
   })
   const pages = Math.ceil(results.length / pageSize)
@@ -54,11 +57,22 @@ function render() {
     row.querySelector('.qq').textContent = player.qq || '本机游客'
     const presence = row.querySelector('.presence')
     presence.classList.toggle('online', player.online)
-    presence.textContent = player.online ? '在线' : '离线'
+    presence.textContent = player.status || (player.online ? '在线' : '离线')
+    row.querySelector('.mobile-status').textContent = player.status || ''
     row.querySelector('.amount b').textContent = format(player.stack)
     const button = row.querySelector('.edit')
     button.disabled = busy
     button.addEventListener('click', () => edit(player))
+    if (player.session) {
+      const kick = row.querySelector('.kick')
+      kick.hidden = false
+      kick.disabled = busy
+      kick.addEventListener('click', () => {
+        editing = player
+        identity(kickDialog, player)
+        kickDialog.showModal()
+      })
+    }
     return row
   })
   $('tbody').replaceChildren(...rows)
@@ -86,9 +100,9 @@ function show(data) {
   render()
 }
 
-async function refresh(message = '') {
+async function refresh(message = '', error = true) {
   lock(true)
-  notice(message, Boolean(message))
+  notice(message, error)
   try {
     show(await readAccounts())
     lock(false)
@@ -97,6 +111,43 @@ async function refresh(message = '') {
     $('#empty').hidden = true
     notice('无法读取账户，请检查本机牌桌服务后刷新。', true)
     $('#refresh').disabled = false
+  }
+}
+
+function roomVisible() {
+  return filter === 'room' && !document.hidden && !busy && !dialog.open && !kickDialog.open
+}
+
+setInterval(async () => {
+  if (!roomVisible()) return
+  const previous = snapshot
+  try {
+    const data = await readAccounts()
+    if (roomVisible() && snapshot === previous) show(data)
+  } catch {
+    if (roomVisible() && snapshot === previous) service('等待重连')
+  }
+}, 5000)
+
+$('#cancelKick').onclick = () => kickDialog.close()
+$('#confirmKick').onclick = async () => {
+  const {id, name, session} = editing
+  const {instance, hand} = snapshot
+  lock(true)
+  kickDialog.close()
+  try {
+    const response = await fetch(`./players/${id}/kick`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({instance, hand, session}), signal: AbortSignal.timeout(8000)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => null)
+      await refresh(typeof error?.detail === 'string' ? error.detail : '踢出失败，请刷新后重试。')
+      return
+    }
+    await refresh(`已将${name}踢出房间。`, false)
+  } catch {
+    await refresh('暂时无法确认踢出结果，请核对房间状态。')
   }
 }
 
@@ -181,6 +232,7 @@ $('.filters').addEventListener('click', event => {
   })
   page = 1
   render()
+  if (filter === 'room' && !busy) refresh()
 })
 $('#search').oninput = () => { page = 1; render() }
 $('#prev').onclick = () => { page--; render() }
