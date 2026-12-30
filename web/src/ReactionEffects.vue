@@ -55,6 +55,7 @@ onUnmounted(()=>timers.forEach(t=>clearTimeout(t)))
 <style scoped>
 .reactions{position:fixed;inset:0;z-index:8;pointer-events:none;overflow:hidden}
 .impact{position:absolute;font-size:var(--size);width:0;height:0;--flight:.59s;--tone:#ff6192;--core:#ffcfdf;--light:#fff0b8}
+.tomato,.egg{font-size:calc(var(--size) * 1.35)}
 .tomato{--tone:#ef3128;--core:#ff592f;--light:#ffb138}
 .egg{--tone:#fff6da;--core:#ffbe17;--light:#ffdda4}
 .projectile,.burst,.wave,.splat,.fragment,.fragment b{position:absolute}

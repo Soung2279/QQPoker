@@ -1,4 +1,11 @@
 .decisions{position:relative;gap:12px;justify-content:flex-end}
+.app footer:has(.raise-box),.app .chat-history{z-index:7}
+.turn-progress{position:absolute;left:0;right:0;bottom:calc(100% + 6px);height:5px;
+  border-radius:8px;background:#354860;overflow:hidden;color:#65f3cf;pointer-events:none}
+.turn-progress.warning{color:#ffcb65}
+.turn-progress.urgent{color:#ff7062}
+.turn-progress>div{height:100%;border-radius:inherit;background:currentColor;transform-origin:left;
+  transition:transform .15s linear,background-color .25s}
 .decisions>button{min-width:clamp(106px,9.8vw,180px);font-size:16px}
 .fold{background:linear-gradient(#763841,#58313e);border:1px solid #b85d66;color:#ffcbcb}
 .call{background:linear-gradient(#1d907a,#10735e);border:1px solid #4db69b;box-shadow:0 3px #064438}

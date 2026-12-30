@@ -37,21 +37,23 @@
   .app .hero{--face:clamp(54px,13vw,70px);--ly:calc(.78 * var(--face));--py:calc(-1.03 * var(--face))}
   .app .hero .player-info{padding-right:15px;padding-left:10px}
   .app .s0{--y:100%;--wx:calc(-1.6 * var(--face))}
-  .app .s1,.app .s8{--y:81%;--wy:calc(-1.55 * var(--face));--wx:calc(1.05 * var(--face))}
+  .app .s1,.app .s9{--y:81%;--wy:calc(-1.55 * var(--face));--wx:calc(1.05 * var(--face))}
   .app .s1,.app .s3{--x:7%}
-  .app .s8,.app .s6{--x:93%;--wx:calc(-1.05 * var(--face))}
-  .app .s2,.app .s7{--y:50%;--wy:calc(1.46 * var(--face))}
+  .app .s9,.app .s7{--x:93%;--wx:calc(-1.05 * var(--face))}
+  .app .s2,.app .s8{--y:50%;--wy:calc(1.46 * var(--face))}
   .app .s2{--wx:calc(1.56 * var(--face))}
-  .app .s7{--wx:calc(-1.56 * var(--face))}
-  .app .s2{--x:1%}.app .s7{--x:99%}
-  .app .s3,.app .s6{--y:20%;--wy:calc(1.9 * var(--face))}
-  .app .s4,.app .s5{--y:1%;--wy:calc(2.18 * var(--face))}
-  .app .s4{--x:30%}.app .s5{--x:70%}
+  .app .s8{--wx:calc(-1.56 * var(--face))}
+  .app .s2{--x:1%}.app .s8{--x:99%}
+  .app .s3,.app .s7{--y:20%;--wy:calc(1.9 * var(--face))}
+  .app .s4,.app .s5,.app .s6{--y:1%;--wy:calc(2.18 * var(--face));--wx:0px}
+  .app .s4{--x:23%;--wx:3vw}.app .s6{--x:77%;--wx:-3vw}
+  .app .s4 .seat-label{left:2vw}.app .s6 .seat-label{left:-2vw}
   .app .seat .empty{width:clamp(37px,10.8vw,58px)}
   .app .other .player{flex-direction:column;gap:1px;border-radius:20px;height:auto;min-width:0;border:0;box-shadow:none;background:none}
   .app .other .portrait{margin:0}
-  .app .other .player-info{gap:1px;background:#0c2139fa;border-radius:8px;border:1px solid #527084;
-    padding:3px 4px;min-width:56px;position:relative;margin-top:-6px;line-height:1.13}
+  .app .other .player-info{gap:0;background:#0c2139fa;border-radius:8px;border:1px solid #527084;
+    padding:2px 4px;min-width:56px;position:relative;margin-top:-6px;line-height:1.08;text-align:center}
+  .app .other.acting:before{margin:-10px;border-radius:24px}
   .app .other .player-info strong,.app .other .player-info b{font-size:11px;gap:4px;justify-content:center}
   .app .other .player-info strong span{max-width:4.5em}
   .app .other .pocket{--card:min(6.2vw,33px);--py:calc(-.98 * var(--face))}
@@ -75,6 +77,9 @@
   .app .decisions>button{min-width:0;flex:1;padding:0 7px;gap:5px;min-height:42px;font-size:14px}
   .app .decisions>button.primary{flex:1.2}
   .app .raise-box{right:-6px}
+  .app .chat-preview{right:6px;bottom:calc(var(--foot) + 4px + env(safe-area-inset-bottom));gap:1px}
+  .app .chat-preview .snippet{height:20px;font-size:11px;gap:3px}
+  .app .chat-preview .avatar{width:16px}
   .app .turn-message{max-width:78vw;font-size:14px}
 }
 @media (max-width:760px) and (max-height:730px){
@@ -83,22 +88,22 @@
   .app .splash{font-size:.08vh}
   .app .table-center p{margin:4px 0 8px}
   .app .hero .pocket{--card:42px;--py:-48px}
-  .app .s4,.app .s5{--y:5%}
+  .app .s4,.app .s5,.app .s6{--y:3%}
   .app .s0{--y:98%}
-  .app .s3,.app .s6{--y:23%}
-  .app .s1,.app .s8{--y:77%}
+  .app .s3,.app .s7{--y:23%}
+  .app .s1,.app .s9{--y:77%}
   .app .s1,.app .s3{--wx:calc(1.3 * var(--face))}
-  .app .s8,.app .s6{--wx:calc(-1.3 * var(--face))}
-  .app .s1,.app .s8{--wy:calc(-1.21 * var(--face))}
-  .app .s3,.app .s6{--wy:calc(1.28 * var(--face))}
-  .app .other{--face:34px;--ly:43px}
+  .app .s9,.app .s7{--wx:calc(-1.3 * var(--face))}
+  .app .s1,.app .s9{--wy:calc(-1.21 * var(--face))}
+  .app .s3,.app .s7{--wy:calc(1.28 * var(--face))}
+  .app .other{--face:34px;--ly:46px}
   .app .other .player-info{padding:2px 3px}
   .app .other .player-info strong,.app .other .player-info b{font-size:10px}
-  .app .s2,.app .s7{--wy:calc(1.42 * var(--face))}
-  .app .s4,.app .s5{--wy:calc(1.9 * var(--face))}
+  .app .s2,.app .s8{--wy:calc(1.42 * var(--face))}
+  .app .s4,.app .s5,.app .s6{--wy:calc(1.98 * var(--face))}
   .app .s0{--wy:-48px;--wx:-76px}
   .app .board{gap:7px}
-  .app .s1 .pocket,.app .s8 .pocket,.app .s2 .pocket,.app .s7 .pocket{--py:-26px}
+  .app .s1 .pocket,.app .s9 .pocket,.app .s2 .pocket,.app .s8 .pocket{--py:-26px}
 }
 @media(max-width:375px){
   .app .scroll{padding:12px 14px 20px}

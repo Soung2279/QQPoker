@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { gsap } from 'gsap'
 import { Bot, Plus, UserPlus, Armchair, Trophy, Coins, Crown, Gem } from 'lucide-vue-next'
-import { effect, fmt, mine, motion, now, people, seconds, send, signed, type Snapshot, type Tier } from './game'
+import { effect, fmt, mine, motion, now, people, seconds, send, signed, type Seat, type Snapshot, type Tier } from './game'
 import { deal, boardCards, showdown } from './deal'
 import Avatar from './Avatar.vue'
 import DealCard from './DealCard.vue'
@@ -27,6 +27,9 @@ const ordered = computed(() => {
   return props.t.seats.slice(start).concat(props.t.seats.slice(0,start))
 })
 const beforeShowdown = shallowRef<Snapshot>()
+function displayed(p:Seat) {
+  return beforeShowdown.value?.seats.find(old=>old?.id===p.id) ?? p
+}
 const resolving = computed(()=>!!beforeShowdown.value)
 defineExpose({resolving})
 const celebrating = ref(false)
@@ -44,7 +47,7 @@ const tag = computed(() => {
   if (!mine.value) return '观战中'
   if (!mine.value.active) return mine.value.stack ? '本轮观战' : '等待补充'
   if (mine.value.folded) return '已弃牌'
-  if (!mine.value.stack) return '已全下'
+  if (!mine.value.available) return '已全下'
   return ''
 })
 const lastNumber = (x:number) => (Math.max(0, Math.min(x,1)) * 360) + 'deg'
@@ -175,7 +178,7 @@ function fold(el:Element, done:()=>void) {
       </div>
       <div class="street">{{t.street}}<template v-if="tag"> · {{tag}}<template v-if="t.phase==='result'"> {{ seconds }}s</template></template></div>
     </div>
-    <div v-for="(p,i) in ordered" :key="i" :data-player="p?.id"
+    <div v-for="(p,i) in ordered" :key="i" :data-player="p?.id" :data-win="p?.tier"
       :class="['seat',`s${i}`,{hero: p?.id===t.me.id, other:p?.id!==t.me.id,
         acting:!t.paused&&p?.id===t.actor, winner:p&&winnerIds.has(p.id), faded:p?.folded||p?.offline||p?.away}]">
       <button v-if="!p" class="empty" :disabled="locked" :title="locked?undefined:'邀请玩家或添加陪练'" :aria-label="`空位 ${i+1}`" @click="open('invite')"><Plus v-if="!locked"/></button>
@@ -189,19 +192,23 @@ function fold(el:Element, done:()=>void) {
         </Transition>
         <button class="player" :disabled="locked" :title="locked?undefined:`查看 ${p.name} 的简介`" :aria-label="locked?p.name:`查看 ${p.name} 的简介`"
           :aria-expanded="locked?undefined:selected===p.id" @click="selected=selected===p.id?undefined:p.id">
-          <div class="portrait" :style="{'--clock':lastNumber((t.deadline-now)/(p.bot?2.3:25))}">
+          <div class="portrait" :style="{'--clock':lastNumber((t.deadline-now)/(p.bot?2.3:t.turnSeconds))}">
+            <span v-if="displayed(p).streak>=3" class="flames" :title="`${displayed(p).streak} 连胜`">
+              <i v-for="n in 9" :key="n" :style="{'--n':n}"/>
+            </span>
             <Avatar :avatar="p.avatar" :photo="p.photo"/>
             <b v-if="p.dealer" class="dealer">D</b>
             <b v-if="p.bot" class="bot"><Bot :size="14"/></b>
           </div>
           <span class="player-info">
             <strong><span>{{p.name}}</span></strong>
-            <b><i class="chip gold"/>{{fmt(beforeShowdown?.seats.find(old=>old?.id===p.id)?.stack ?? p.stack)}}</b>
+            <b><i class="chip gold"/>{{fmt(displayed(p).stack)}}</b>
+            <span class="available" :title="t.phase==='play' && p.active?'本手剩余筹码':'下手可用筹码'">{{displayed(p).available}}/{{t.handCap}}</span>
           </span>
-          <small v-if="!t.paused && p.id===t.actor" class="timer">{{Math.min(seconds,p.bot?3:25)}}s</small>
+          <small v-if="!t.paused && p.id===t.actor" class="timer">{{Math.min(seconds,p.bot?3:t.turnSeconds)}}s</small>
         </button>
         <div v-if="p.leaving||p.offline||p.away||p.active||!p.stack||t.phase==='play'" class="seat-label">
-          {{p.leaving?'本手后离座':p.delta!=null&&!resolving?signed(p.delta):p.away?'暂离托管':p.offline?(p.active?'离线托管':'已离线'):!p.active?(!p.stack?'等待补充':'下手加入'):p.folded?'弃牌':p.id===t.actor?'行动中':!p.stack?'全下':p.action||''}}
+          {{p.leaving?'本手后离座':p.delta!=null&&!resolving?signed(p.delta):p.away?'暂离托管':p.offline?(p.active?'离线托管':'已离线'):!p.active?(!p.stack?'等待补充':'下手加入'):p.folded?'弃牌':p.id===t.actor?'行动中':!p.available?'全下':p.action||''}}
         </div>
         <div v-if="p.bet" class="wager"><i class="chip"/>{{fmt(p.bet)}}</div>
       </template>

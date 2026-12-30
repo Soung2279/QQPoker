@@ -95,22 +95,42 @@ onMounted(()=>{
   const y=banner.top+banner.height*.5
   for(const x of [banner.left,banner.right]) bloom(x,y,66*unit,12+level*4,.09)
 
-  // Coins arc away from the pot. The two faces vary in width to simulate spin.
-  if(level>0){
-    const coins=Array.from({length:22+level*7},(_,i)=>({
-      offset:rand(.72), range:(i%2?1:-1)*(.09+rand(.37))*w,
-      jump:(.17+rand(.72))*h, radius:(4+rand(7))*unit, rotation:rand(tau)
-    }))
+  const targets = [...props.root.querySelectorAll('.winner:not([data-win="low"]) .portrait')]
+  if(level>0 && targets.length){
+    const count = 22+level*7
+    const coins=Array.from({length:count},(_,i)=>{
+      const angle = tau*(i+rand(.8))/count
+      const distance = (.14+rand(.21))*Math.min(w,h)
+      return {
+        target:i%targets.length, offset:rand(.36), flight:.65+rand(.38),
+        dx:Math.cos(angle)*distance, dy:Math.sin(angle)*distance,
+        radius:(4+rand(7))*unit, rotation:rand(tau)
+      }
+    })
     draw.push(t=>{
+      if(t>1.85) return
+      const bounds = el.getBoundingClientRect()
+      const centers = targets.map(target=>{
+        const box = target.getBoundingClientRect()
+        return {x:(box.left+box.width/2-bounds.left)*w/bounds.width,
+                y:(box.top+box.height/2-bounds.top)*h/bounds.height}
+      })
       ctx.globalCompositeOperation='source-over'
       for(const c of coins){
-        const p=(t-c.offset)/1.78
-        if(p<0 || p>1) continue
+        const age=t-c.offset
+        if(age<0 || age>.46+c.flight) continue
+        // Ease out from the pot, then accelerate along an arc into the portrait.
+        const scatter = 1-(1-Math.min(1,age/.46))**3
+        const p = Math.max(0,(age-.46)/c.flight)
+        const pull = p*p
+        const target = centers[c.target]
+        const x = (w/2+c.dx*scatter)*(1-pull)+target.x*pull
+        const cy = (y+c.dy*scatter)*(1-pull)+target.y*pull-64*unit*Math.sin(p*Math.PI)
         ctx.save()
-        ctx.globalAlpha=Math.min(1,p*9,(1-p)*6)
-        ctx.translate(w/2+c.range*(1-(1-p)**2),y-c.jump*p*2+(c.jump*2+h*.77)*p*p)
-        ctx.rotate(c.rotation+p*10)
-        ctx.scale(.16+Math.abs(Math.cos(c.rotation+p*19))*.84,1)
+        ctx.globalAlpha=Math.min(1,age*12,(1-p)*22)
+        ctx.translate(x,cy)
+        ctx.rotate(c.rotation+age*7)
+        ctx.scale(.16+Math.abs(Math.cos(c.rotation+age*13))*.84,1)
         ctx.fillStyle='#f5a238'
         ctx.strokeStyle='#fff0a8'
         ctx.lineWidth=2*unit

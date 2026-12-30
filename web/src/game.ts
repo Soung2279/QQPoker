@@ -9,6 +9,7 @@ export type Tier = 'low' | 'medium' | 'high' | 'special'
 export type Gift = 'flower' | 'tomato' | 'egg'
 export interface Reaction { sender: number; target: number; item: Gift; readyAt: number }
 export interface Seat extends Player {
+  available: number; streak: number
   active: boolean; offline: boolean; away: boolean; leaving: boolean; cards?: string[]; bet?: number
   folded?: boolean; dealer?: boolean; action?: string; delta?: number; rank?: string; best?: string[]
   tier?: Tier | null
@@ -19,6 +20,7 @@ export interface Round {
 }
 export interface EventRow { id: number; text: string; kind: string; time: number }
 export interface Snapshot {
+  handCap: number; turnSeconds: number
   me: Player; seats: (Seat|null)[]; queue: number; version: number; hand: number
   watchOnly: boolean; paused: boolean; canRefill: boolean
   actor: number|null; phase: 'idle'|'play'|'starting'|'result'; street: string
@@ -40,8 +42,9 @@ export const toast = ref('')
 export const now = ref(Date.now()/1000)
 export const reaction = shallowRef<Reaction>()
 const reactionReadyAt = ref(0)
-export const cooldown = computed(()=>Math.max(0, Math.min(3, Math.ceil(reactionReadyAt.value - now.value))))
-export const seconds = computed(() => Math.max(0, Math.ceil((table.value?.deadline || 0) - now.value)))
+export const cooldown = computed(()=>reactionReadyAt.value > now.value ? 1 : 0)
+export const remaining = computed(() => Math.max(0, (table.value?.deadline || 0) - now.value))
+export const seconds = computed(() => Math.ceil(remaining.value))
 export const fmt = (v: number) => v.toLocaleString('en-US')
 export const signed = (v: number) => (v > 0 ? '+' : '') + fmt(v)
 export const avatarStyle = (i: number) => ({ backgroundPosition: `${i%3*50}% ${Math.floor(i/3)*50}%` })

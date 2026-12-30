@@ -22,6 +22,56 @@ class TableTest(unittest.TestCase):
         p, _ = self.store.login(None)
         return self.table.connect(p)
 
+    def test_hand_cap_across_streets_preserves_reserve_and_history(self):
+        t = self.table
+        a, b, c = self.add(), self.add(), self.add()
+        a.stack, b.stack, c.stack = 5200, 3800, 900
+        t.start()
+        view = t.view(a)
+        self.assertEqual(view["handCap"], 2500)
+        self.assertEqual(view["legal"]["max"], 2500)
+        self.assertEqual({s["id"]: s["available"] for s in view["seats"] if s},
+                         {a.id: 2500, b.id: 2490, c.id: 895})
+        t.act("raise", 500)
+        t.act("call")
+        t.act("call")
+        t.act("call")
+        self.assertIs(t.hand.actor, b)
+        self.assertEqual(t.view(b)["legal"]["max"], 2000)
+        with self.assertRaises(ValueError):
+            t.act("raise", 2001)
+        t.act("raise", 2000)
+        seat = next(s for s in t.view(a)["seats"] if s and s["id"] == b.id)
+        self.assertEqual((seat["stack"], seat["available"]), (1300, 0))
+        t.act("call")
+        t.act("call")
+        self.assertEqual(sum(p.stack for p in (a, b, c)), 9900)
+        self.assertEqual(sum(w["amount"] for w in t.hand.summary["awards"]), 5900)
+        for p, start in [(a, 5200), (b, 3800), (c, 900)]:
+            row = self.store.db.execute("SELECT invested,ending,delta FROM results WHERE player=?",
+                                        (p.id,)).fetchone()
+            self.assertEqual(tuple(row), (min(start, 2500), start + p.score, p.score))
+            self.assertEqual(p.stack, row["ending"])
+        t.finish()
+        self.assertEqual(t.hand.state.starting_stacks,
+                         tuple(min(p.stack, 2500) for p in t.hand.players))
+
+    def test_streak_continues_over_reconnect_then_ends_on_loss(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        t.start()
+        for count in range(1, 5):
+            if t.hand.actor is a:
+                t.act("raise", 20)
+            t.act("fold")
+            self.assertEqual(t.view(a)["seats"][0]["streak"], count)
+            t.finish()
+        t.disconnect(a)
+        t.connect(a)
+        self.assertEqual(t.view(b)["seats"][0]["streak"], 4)
+        t.act("fold")
+        self.assertEqual(t.view(a)["seats"][0]["streak"], 0)
+
     def test_side_pots_replay_and_record_privacy(self):
         t = self.table
         a, b, c = self.add(), self.add(), self.add()
@@ -48,7 +98,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         a, b = self.add(), self.add()
         t.start()
-        more = [self.add() for _ in range(8)]
+        more = [self.add() for _ in range(9)]
         self.assertEqual(t.view(more[-1])["queue"], 1)
         self.assertTrue(all(s.get("cards") in (None, ["?", "?"]) for s in t.view(more[-1])["seats"]))
         t.leave(more[0])
@@ -60,11 +110,31 @@ class TableTest(unittest.TestCase):
         self.assertEqual(self.store.history(a.id)[0]["delta"], -5)
         self.assertTrue(all(not r["cards"] for r in self.store.history(b.id)[0]["results"]))
         t.finish()
-        self.assertEqual(len(t.hand.players), 9)
+        self.assertEqual(len(t.hand.players), 10)
         self.assertIn(more[-1], t.hand.players)
         while t.hand.actor:
             t.act("call")
         self.assertEqual(sum(p.score for p in t.people()), 0)
+
+    def test_tenth_seat_with_nine_bots_and_human_priority(self):
+        t = self.table
+        player = self.add()
+        for _ in range(9):
+            t.command(player, dict(type="addBot"))
+        self.assertEqual(len({p.avatar for p in t.people() if p.bot}), 9)
+        with self.assertRaises(ValueError):
+            t.command(player, dict(type="addBot"))
+        with self.assertRaises(ValueError):
+            t.command(player, dict(type="edit", name="玩家", avatar=9))
+        t.start()
+        self.assertEqual(len(t.hand.players), 10)
+        newcomer = self.add()
+        self.assertEqual(t.queue, [newcomer])
+        while t.hand.actor:
+            t.act("call")
+        t.finish()
+        self.assertIn(newcomer, t.hand.players)
+        self.assertEqual(len(t.hand.players), 10)
 
     def test_rejected_action_keeps_turn(self):
         t = self.table
@@ -200,11 +270,11 @@ class TableTest(unittest.TestCase):
             t.react(a, data)
             t.disconnect(a)
             t.connect(a)
-            clock.monotonic.return_value = 3.999
+            clock.monotonic.return_value = 1.999
             with self.assertRaisesRegex(ValueError, "冷却"):
                 t.react(a, dict(data, item="tomato"))
             t.react(b, dict(target=a.id, item="flower"))
-            clock.monotonic.return_value = 4
+            clock.monotonic.return_value = 2
             t.react(a, data)
         t.disconnect(b)
         with self.assertRaisesRegex(ValueError, "在座"):

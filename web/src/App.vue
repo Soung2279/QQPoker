@@ -21,7 +21,7 @@ const avatar = ref(0)
 const expanded = ref(0)
 const bots = computed(()=>people.value.filter(p=>p.bot))
 const playing = computed(()=>t.value?.phase==='play'||t.value?.phase==='result')
-const full = computed(()=>people.value.length>=9)
+const full = computed(()=>!t.value?.seats.includes(null))
 const canAdd = computed(()=>!full.value && mine.value)
 const chatOpen = ref(false)
 const showChat = computed(()=>!!t.value?.me.member && playing.value && !!chat.value.length)
@@ -115,7 +115,7 @@ onMounted(()=>{
       <div class="connection" :class="{warn:status!=='online'}"><i/>{{status==='online'?'已连接':'连接中'}}</div>
       <div v-if="t" class="info">
         <span class="blind"><i class="chip gold"/>盲注 <b>{{t.blinds.join(' / ')}}</b></span>
-        <span><Users :size="17"/><b>{{people.length}} <i>/ 9</i></b></span>
+        <span><Users :size="17"/><b>{{people.length}} <i>/ {{t.seats.length}}</i></b></span>
         <span v-if="playing" class="number"><Layers3 :size="16"/>第 {{ t.hand }} 手</span>
       </div>
       <nav>
@@ -218,7 +218,7 @@ onMounted(()=>{
               </button>
               <button class="row full" @click="send(mine&&!mine.leaving||t.queue?'leave':'join'); open('')"><LogOut/>
                 {{mine?.leaving?'取消离座':mine?(mine.active?'本手后离座':'离开座位'):t.queue?'取消候补':'加入牌桌'}}<ChevronRight/></button>
-              <p class="hint">{{t.me.member?'QQ 群成员 · 开局后可查看群消息':independent?'临时玩家 · 关闭此窗口后身份失效':'游客 · 档案保存在当前浏览器和本机'}}<br/>无限注德州扑克 · 每次行动 25 秒 · 超时自动过牌或弃牌</p>
+              <p class="hint">{{t.me.member?'QQ 群成员 · 开局后可查看群消息':independent?'临时玩家 · 关闭此窗口后身份失效':'游客 · 档案保存在当前浏览器和本机'}}<br/>每手最多投入 {{fmt(t.handCap)}}（含盲注）· 每次行动 {{t.turnSeconds}} 秒 · 超时自动过牌或弃牌</p>
             </template>
             <template v-else-if="panel==='events'">
               <div class="row log" v-for="e in [...t.events].reverse()" :key="e.id" :class="e.kind"><time>{{clock(e.time)}}</time>{{e.text}}</div>

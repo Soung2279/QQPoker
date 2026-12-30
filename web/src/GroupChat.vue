@@ -1,45 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChevronDown, MessagesSquare } from 'lucide-vue-next'
-import { chat, listening, motion, table } from './game'
+import { chat, listening, table } from './game'
 import Avatar from './Avatar.vue'
 
 const expanded = defineModel<boolean>('expanded', {required:true})
 const list = ref<HTMLElement>()
+const previewBox = ref<HTMLElement>()
 const width = ref(200)
-const rows = ref(3)
-const cursor = ref(0)
 let following = true
-let timer = 0
 const clock = new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hour12:false})
-const preview = computed(()=>{
-  const items = chat.value.slice(-3)
-  const visible = Math.min(rows.value,items.length)
-  return Array.from({length:visible},(_,i)=>{
-    const index = cursor.value + items.length-visible+i
-    const item = items[index%items.length]
-    // The returning line enters at the bottom instead of crossing the other rows.
-    return {...item, key:`${item.id}:${Math.floor(index/items.length)}`}
-  })
-})
+const preview = computed(()=>chat.value.slice(-3))
 
 // Use the gap to the right of the bottom two players, including their action tags.
 function measure(){
   const arena = document.querySelector('.arena')?.getBoundingClientRect()
   if(!arena) return
-  const right = arena.right - 12
-  const boxes = [...document.querySelectorAll('.s0, .s8')].flatMap(seat =>
+  if(!previewBox.value) return
+  const {right,top} = previewBox.value.getBoundingClientRect()
+  const boxes = [...document.querySelectorAll('.s0, .s9')].flatMap(seat =>
     [...seat.querySelectorAll('.player,.seat-label,.pocket,.empty')].map(el=>el.getBoundingClientRect()))
-  for(let n=3;n>=1;n--){
-    const top = arena.bottom - 12 - 30*n
-    const left = Math.max(arena.left, ...boxes.filter(b=>b.bottom>top && b.width).map(b=>b.right))
-    const space = Math.floor(right-left-7)
-    if(space >= 155 || n===1){
-      rows.value = n
-      width.value = Math.max(72, Math.min(space, Math.max(160,Math.min(292,arena.width*.19))))
-      return
-    }
-  }
+  const left = Math.max(arena.left, ...boxes.filter(b=>b.bottom>top && b.width).map(b=>b.right))
+  const space = Math.floor(right-left-7)
+  width.value = Math.max(72, Math.min(space, Math.max(160,Math.min(292,arena.width*.19))))
 }
 function follow(){
   if (list.value && following) list.value.scrollTop = list.value.scrollHeight
@@ -51,36 +34,27 @@ function position(){
 function outside(e:PointerEvent){
   if(!(e.target as Element).closest('.chat-history,.chat-button')) expanded.value = false
 }
-function rotate(){
-  clearInterval(timer)
-  cursor.value = 0
-  if(!expanded.value && motion.value && chat.value.length>1)
-    timer = window.setInterval(()=>cursor.value++, 4200)
-}
 const resize = new ResizeObserver(measure)
 onMounted(()=>{
   const arena = document.querySelector('.arena')
   if(arena) resize.observe(arena)
   document.addEventListener('pointerdown',outside)
   measure()
-  rotate()
 })
 onUnmounted(()=>{
-  clearInterval(timer)
   resize.disconnect()
   document.removeEventListener('pointerdown',outside)
 })
-watch(table,measure,{flush:'post'})
-watch([chat,expanded,motion],rotate)
+watch([table,expanded,chat],measure,{flush:'post'})
 watch(expanded,()=>{ following = true; follow() },{flush:'post'})
 watch(chat,follow,{flush:'post'})
 </script>
 
 <template>
-  <button v-if="!expanded" class="chat-preview" :style="{width:width+'px'}"
+  <button v-if="!expanded" ref="previewBox" class="chat-preview" :style="{width:width+'px'}"
     aria-label="展开群聊" @click="expanded=true">
     <TransitionGroup name="roll">
-      <span class="snippet" v-for="item in preview" :key="item.key">
+      <span class="snippet" v-for="item in preview" :key="item.id">
         <Avatar :photo="item.photo"/><span dir="auto">{{item.text}}</span>
       </span>
     </TransitionGroup>

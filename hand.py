@@ -8,6 +8,7 @@ import pokerkit as pk
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
 
 BLINDS = (5, 10)
+HAND_CAP = 2500
 GAME = pk.NoLimitTexasHoldem(tuple(pk.Automation), False, 0, BLINDS, BLINDS[1],
                             mode=pk.Mode.CASH_GAME)
 LABELS = dict(zip(pk.Label, ("高牌", "一对", "两对", "三条", "顺子", "同花",
@@ -47,7 +48,8 @@ class Hand:
         # First index is SB (BB heads up); the button always goes last.
         i = players.index(dealer) + 1
         self.players = players[i:] + players[:i]
-        self.state = GAME([p.stack for p in self.players], len(players))
+        # Only the chips brought into this hand participate in bets and side pots.
+        self.state = GAME([min(p.stack, HAND_CAP) for p in self.players], len(players))
         self.cards = {p.id: [] for p in players}
         self.folded = set()
         self.actions = {}
@@ -151,7 +153,7 @@ class Hand:
                         and {pk.Rank.TEN, pk.Rank.ACE} <= {c.rank for c in high.cards}):
                     rank = "皇家同花顺"
                 self.best[p.id] = list(map(repr, high.cards))
-            results.append(dict(id=p.id, name=p.name, delta=s.payoffs[i], stack=s.stacks[i],
+            results.append(dict(id=p.id, name=p.name, delta=s.payoffs[i], stack=p.stack + s.payoffs[i],
                                 cards=revealed.get(p.id, []), rank=rank, invested=invested[i]))
         summary = dict(hand=self.number, board=self.board, results=results, awards=awards,
                        log=self.log, dealer=self.dealer.id, small_blind=BLINDS[0])
@@ -173,7 +175,10 @@ class Hand:
         cards = self.cards[pid] if pid == viewer else result.get("cards", [])
         if not cards and pid not in self.folded and not self.summary:
             cards = ["?", "?"]
-        return dict(cards=cards, stack=s.stacks[i], bet=s.bets[i], action=self.actions.get(pid, ""),
+        # After settlement player.stack already includes the payoff and any refill.
+        balance = player.stack if self.summary else player.stack + s.payoffs[i]
+        available = min(balance, HAND_CAP) if self.summary else s.stacks[i]
+        return dict(cards=cards, stack=balance, available=available, bet=s.bets[i], action=self.actions.get(pid, ""),
                     folded=pid in self.folded, dealer=self.dealer == player,
                     delta=result.get("delta"), rank=result.get("rank", ""),
                     best=self.best.get(pid, []),

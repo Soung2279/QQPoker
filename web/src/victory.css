@@ -21,6 +21,9 @@
   animation:prize-up .64s cubic-bezier(.19,.96,.34,1.32) both,aurora 2s ease-in-out infinite alternate}
 .poker-table[data-tier] .winner .portrait:after{content:"";position:absolute;inset:-3px;border-radius:50%;pointer-events:none;
   box-shadow:0 0 14px var(--aura),inset 0 0 5px var(--aura);border:2px solid var(--ink);animation:halo 1.32s ease-in-out alternate 3}
+.poker-table:has(.victory-fx) .winner:not([data-win="low"]) .portrait{
+  animation:coin-arrival .64s 1.12s ease-out;z-index:1}
+@keyframes coin-arrival{0%,100%{scale:1}38%{scale:1.23}72%{scale:.96}}
 .poker-table[data-tier] .winner .seat-label{animation:prize-up .54s cubic-bezier(.19,.96,.34,1.32) both}
 .poker-table[data-tier] .playing-card.high{animation:chosen .6s ease-out both}
 .poker-table:is([data-tier=high],[data-tier=special]) .felt:after{border-color:var(--ink);

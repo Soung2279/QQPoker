@@ -5,13 +5,13 @@ import time
 from collections import deque
 
 from astrbot_plugin_qqpoker.records import highlights
-from hand import BLINDS, Hand
+from hand import BLINDS, HAND_CAP, Hand
 from store import NAMES, Player
 
-SEATS = 9
+SEATS = 10
 TURN_SECONDS = 25
 RECONNECT_GRACE = 12
-REACTION_SECONDS = 3
+REACTION_SECONDS = 1
 
 
 class Table:
@@ -28,6 +28,7 @@ class Table:
         self.queue = []
         self.leaving = set()
         self.missed = {}
+        self.streaks = {}
         self.dealer = -1
         self.deadline = 0
         self.auto_after = 0
@@ -122,6 +123,7 @@ class Table:
             self.leaving.discard(p.id)
             self.offline.pop(p.id, None)
             self.reserved.discard(p.id)
+            self.streaks.pop(p.id, None)
             self.away.discard(p.id)
             self.missed.pop(p.id, None)
             self.notice(f"{p.name} 已离座")
@@ -186,8 +188,10 @@ class Table:
         h = self.hand
         if not h.state.status:
             h.settle(self.store)
-            winners = [r["name"] for r in h.summary["results"] if r["delta"] > 0]
-            self.notice(("、".join(winners) + " 赢得底池") if winners else "平分底池", "win")
+            winners = [r for r in h.summary["results"] if r["delta"] > 0]
+            self.streaks = {r["id"]: self.streaks.get(r["id"], 0) + 1 for r in winners}
+            names = "、".join(r["name"] for r in winners)
+            self.notice(f"{names} 赢得底池" if winners else "平分底池", "win")
             self.deadline = time.time() + 5 + delay
             if self.announce and highlights(h.summary, {p.id for p in h.players if p.qq}):
                 self.announce(h.number)
@@ -279,8 +283,11 @@ class Table:
         elif kind == "addBot":
             if p not in self.seats or None not in self.seats or self.queue:
                 raise ValueError("没有可用的陪练座位")
-            used = {v.avatar for v in self.people()}
-            avatar = next(i for i in range(SEATS) if i not in used)
+            # Nine animal portraits can cover nine bots alongside a human.
+            used = {v.avatar for v in self.people() if v.bot}
+            choices = [i for i in range(len(NAMES)) if i not in used]
+            taken = {v.avatar for v in self.people()}
+            avatar = next((i for i in choices if i not in taken), choices[0])
             self.assign(Player(self.next_bot, NAMES[avatar] + "教练", avatar))
             self.next_bot -= 1
         elif kind == "removeBot":
@@ -293,7 +300,7 @@ class Table:
                 raise ValueError("QQ 资料由群名片和头像同步")
             name, avatar = data.get("name"), data.get("avatar")
             if (not isinstance(name, str) or not name.strip() or len(name) > 10
-                    or not name.isprintable() or type(avatar) is not int or not 0 <= avatar < SEATS):
+                    or not name.isprintable() or type(avatar) is not int or not 0 <= avatar < len(NAMES)):
                 raise ValueError("请输入 1 至 10 字的昵称并选择头像")
             self.store.edit(p, name.strip(), avatar)
         elif kind == "away":
@@ -331,6 +338,7 @@ class Table:
                 continue
             active = bool(h and v in h.players)
             seat = dict(**v.profile(), active=active, offline=not v.bot and v.id not in self.online,
+                        available=min(v.stack, HAND_CAP), streak=self.streaks.get(v.id, 0),
                         away=v.id in self.away, leaving=v.id in self.leaving)
             if active:
                 seat.update(h.seat_view(v, p.id))
@@ -338,6 +346,7 @@ class Table:
         remaining = self.reaction_until.get(p.id, 0) - time.monotonic()
         watching = self.watching(p)
         return dict(type="table", me=p.profile(), seats=seats, hand=self.number, blinds=BLINDS,
+                    handCap=HAND_CAP, turnSeconds=TURN_SECONDS,
                     watchOnly=watching, paused=self.paused_since is not None,
                     canRefill=self.can_refill(p),
                     reactionReadyAt=time.time() + remaining if remaining > 0 else 0,

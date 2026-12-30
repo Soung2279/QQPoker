@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowUp, Minus, Plus, X, Armchair, Coins, Eye } from 'lucide-vue-next'
-import { table, mine, seconds, send, fmt, status, notify } from './game'
+import { table, mine, seconds, remaining, send, fmt, status, notify } from './game'
 
 const opened = ref(false)
 const pending = ref(false)
@@ -38,8 +38,14 @@ function move(action:string) {
       <button class="primary" @click="send('resume')"><Armchair/>返回对局</button>
     </template>
     <template v-else-if="legal">
+      <div v-if="!table.paused" class="turn-progress" role="progressbar" aria-label="剩余思考时间"
+        :aria-valuemax="table.turnSeconds" :aria-valuenow="Math.min(seconds,table.turnSeconds)"
+        :class="{urgent:seconds<=5, warning:seconds<=10}">
+        <div :key="`${table.hand}-${table.version}`"
+          :style="{transform:`scaleX(${Math.min(1,remaining/table.turnSeconds)})`}"/>
+      </div>
       <div class="raise-box" v-if="opened">
-        <div><strong>{{legal.matched?'加注到':'下注'}} · {{ seconds }}s</strong><button aria-label="关闭加注" @click="opened=false"><X/></button></div>
+        <div><strong>{{legal.matched?'加注到':'下注'}} · {{ Math.min(seconds,table.turnSeconds) }}s</strong><button aria-label="关闭加注" @click="opened=false"><X/></button></div>
         <div class="presets"><button v-for="item in shortcuts" :key="item.label" :class="{chosen:item.amount===value}" @click="value=item.amount">{{item.label}}</button></div>
         <div class="stepper">
           <button @click="value=clamp(value-10)" aria-label="减少 10"><Minus/></button>
@@ -50,7 +56,7 @@ function move(action:string) {
         <div class="bounds"><span>{{fmt(min)}}</span><span>{{fmt(max)}}</span></div>
       </div>
       <button class="fold" :disabled="pending||!legal.fold" @click="move('fold')">弃牌</button>
-      <button class="call" :disabled="pending" @click="move('call')">{{legal.call?(legal.call===mine?.stack?'全下 ':'跟注 ')+fmt(legal.call):'过牌'}}</button>
+      <button class="call" :disabled="pending" @click="move('call')">{{legal.call?(legal.call===mine?.available?'全下 ':'跟注 ')+fmt(legal.call):'过牌'}}</button>
       <button class="primary" :disabled="pending||!canRaise" @click="opened?move('raise'):opened=true">
         <template v-if="opened">确认 {{fmt(value||0)}}</template>
         <template v-else>{{legal.matched?'加注':'下注'}}<ArrowUp :size="17"/></template>

@@ -2,15 +2,16 @@
   --face:clamp(44px,calc(60 * var(--scale)),74px);--px:0px;--py:calc(-.82 * var(--face));
   --wx:0px;--wy:calc(1.02 * var(--face));--ly:calc(.74 * var(--face));z-index:2}
 .s0{--x:50%;--y:99%;--wy:calc(-1.42 * var(--face));--wx:calc(-1.84 * var(--face))}
-.s1,.s8{--x:16%;--y:91%;--wx:calc(1.25 * var(--face));--wy:calc(-1.38 * var(--face))}
-.s2,.s7{--x:1%;--y:54%;--wx:calc(2.2 * var(--face));--wy:0px}
-.s3,.s6{--x:9%;--y:16%;--wx:calc(1.36 * var(--face));--wy:calc(1.12 * var(--face))}
-.s4,.s5{--x:32%;--y:1.6%;--wx:calc(.35 * var(--face));--wy:calc(1.34 * var(--face))}
-.s5{--x:68%;--wx:calc(-.35 * var(--face))}
-.s6{--x:91%;--wx:calc(-1.36 * var(--face))}
-.s7{--x:99%;--wx:calc(-2.2 * var(--face))}
-.s8{--x:84%;--wx:calc(-1.25 * var(--face))}
-.s4,.s5,.s3,.s6{--py:calc(-.66 * var(--face))}
+.s1,.s9{--x:16%;--y:91%;--wx:calc(1.25 * var(--face));--wy:calc(-1.38 * var(--face))}
+.s2,.s8{--x:1%;--y:54%;--wx:calc(2.2 * var(--face));--wy:0px}
+.s3,.s7{--x:7%;--y:19%;--wx:calc(1.36 * var(--face));--wy:calc(1.12 * var(--face))}
+.s4,.s5,.s6{--x:27%;--y:1.6%;--wx:calc(.35 * var(--face));--wy:calc(1.34 * var(--face))}
+.s5{--x:50%;--wx:calc(1.5 * var(--face));--wy:calc(.75 * var(--face))}
+.s6{--x:73%;--wx:calc(-.35 * var(--face))}
+.s7{--x:93%;--wx:calc(-1.36 * var(--face))}
+.s8{--x:99%;--wx:calc(-2.2 * var(--face))}
+.s9{--x:84%;--wx:calc(-1.25 * var(--face))}
+.s4,.s5,.s6,.s3,.s7{--py:calc(-.66 * var(--face))}
 .hero{--face:clamp(58px,calc(78 * var(--scale)),92px);--py:calc(-.97 * var(--face))}
 .seat .empty{color:#c6e3eaad;width:clamp(47px,calc(66 * var(--scale)),76px);aspect-ratio:1;border-radius:50%;border:1.6px dashed #afd5e69c;
   background:linear-gradient(140deg,#243f56f5,#0a2034f2);box-shadow:0 5px 13px #02122666,0 0 0 4px #06172d55}
@@ -34,13 +35,32 @@
 .bot{left:-4px;bottom:-1px}
 .dealer{left:-7px;top:-3px;background:#fffaf0;color:#102339;border:2px solid #10233b;box-shadow:0 0 0 1px #fff2cc}
 .timer{right:-9px;top:-9px;background:#83ffe9;color:#031725;width:auto;border-radius:20px;border-color:#19354f;padding:0 6px}
-.acting{z-index:3}
+/* Share the button's grid cell so the cutout follows every seat layout. */
+.acting{z-index:6}
+.acting .player,.acting:before{grid-area:1/1}
+.acting:before{content:"";place-self:stretch;margin:-14px;border-radius:999px;pointer-events:none;
+  box-shadow:0 0 0 200vmax rgb(0 0 0 / 20%);z-index:-1}
 .acting .portrait{background:conic-gradient(#5af4d0 var(--clock),#203e54 var(--clock));box-shadow:0 0 0 2px #021e30,0 0 19px #52f8bd90}
 .acting .player{border-color:#67f1ce;box-shadow:0 0 0 2px #176f6b,0 0 24px #72ffcc4a}
 .winner .player{border-color:#ffe49e;box-shadow:0 0 0 2px #d7a654,0 0 26px #ffd45499}
 .faded .player{filter:saturate(.45) brightness(.78)}
-.player-info{padding:0 14px 0 10px;display:grid;align-content:center;gap:3px;min-width:0;text-align:left;
-  font-size:clamp(12px,calc(14 * var(--scale)),17px);line-height:1.25}
+.player-info{position:relative;padding:0 14px 0 10px;display:grid;align-content:center;gap:1px;min-width:0;text-align:left;
+  font-size:clamp(12px,calc(14 * var(--scale)),17px);line-height:1.1}
+.available{color:#ace9dc;font-size:max(10px,.8em);font-variant-numeric:tabular-nums}
+.flames{position:absolute;inset:-3px;border-radius:50%;box-shadow:0 0 6px #ffec80,0 0 16px #ff6a11;
+  border:2px solid #ffb332;pointer-events:none;filter:drop-shadow(0 -2px 4px #ff5316aa)}
+.flames i{position:absolute;inset:0;rotate:calc((var(--n) - 5) * 23deg)}
+.flames i:before{content:"";position:absolute;left:33%;bottom:94%;width:34%;height:34%;
+  background:radial-gradient(ellipse at 50% 100%,#fff5a0 12%,#ffb623 44%,#ff5015 76%,#ff401180);
+  clip-path:polygon(0 100%,1% 63%,18% 31%,23% 56%,38% 42%,53% 0,75% 38%,76% 58%,93% 39%,100% 80%,89% 100%);
+  transform-origin:bottom;transform:rotate(calc((5 - var(--n)) * 15deg));
+  animation:flame-dance .59s ease-in-out infinite alternate;animation-delay:calc(var(--n) * -.37s)}
+.flames i:nth-child(even):before{height:25%;animation-duration:.41s}
+@keyframes flame-dance{
+  from{rotate:12deg;scale:.96 .6;opacity:.76}
+  to{rotate:-11deg;scale:.88 1.08;opacity:1}
+}
+.no-motion .flames i:before{animation:none}
 .player-info strong,.player-info b{display:flex;align-items:center;gap:6px}
 .player-info strong>span{max-width:5.4em;overflow:hidden;text-overflow:ellipsis}
 .player-info b{color:var(--gold);font-size:1.08em}
@@ -65,8 +85,7 @@
 .hero .flying-card:last-child{transform:translateX(-1%) rotate(7deg)}
 @media (min-width:761px) and (max-height:740px) {
   .playing .poker-table{height:68%}
-  .s4,.s5{--py:-15px}
-  .s4{--px:calc(1.78 * var(--face))}.s5{--px:calc(-1.78 * var(--face))}
+  .s4,.s5,.s6{--py:calc(-.58 * var(--face))}
   .s0{--ly:-5px}
   .s0 .seat-label{left:117px}
 }
