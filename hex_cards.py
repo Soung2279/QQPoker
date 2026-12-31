@@ -11,14 +11,43 @@ import pokerkit as pk
 
 LABELS = dict(zip(pk.Label, ("高牌", "一对", "两对", "三条", "顺子", "同花",
                             "葫芦", "四条", "同花顺"), strict=True))
-PRISMS = tuple(repr(c) for c in pk.Deck.STANDARD if c.rank in "JQKA")
+FATE_TARGETS = (500, 1000, 2000, 4000)
+NUMBERS, FACES, SUITS = "23456789T", "JQKA", "cdhs"
+RANKS = NUMBERS + FACES
+MIXED_SUITS = tuple(s for s in product(SUITS, repeat=3) if len(set(s)) > 1)
+STANDARD = tuple(map(repr, pk.Deck.STANDARD))
+PRISMS = tuple(c for c in STANDARD if c[0] in FACES)
+
+
+def _fate_board(total):
+    """Draw a constrained flop, then an unrestricted turn and river from the same extra deck."""
+    high, pair, flush, trips = FATE_TARGETS
+    if total < high:
+        return random.sample(STANDARD, 5)
+    if total >= trips:
+        ranks = [random.choice(RANKS)] * 3
+        suits = random.sample(SUITS, 3)
+    elif total >= flush:
+        ranks = random.sample(RANKS, 3)
+        suits = [random.choice(SUITS)] * 3
+    elif total >= pair:
+        repeated, single = random.sample(RANKS, 2)
+        ranks = [repeated, repeated, single]
+        suits = random.sample(SUITS, 2) + [random.choice(SUITS)]
+    else:
+        # Two out of four distinct faces gives each an exact 50% chance.
+        ranks = random.sample(FACES, 2) + [random.choice(NUMBERS)]
+        suits = random.choice(MIXED_SUITS)
+    flop = [r + s for r, s in zip(ranks, suits, strict=True)]
+    random.shuffle(flop)
+    return flop + random.sample([c for c in STANDARD if c not in flop], 2)
 
 
 @dataclass(frozen=True, repr=False)
 class _ExtraCard(pk.Card):
     # A second Ah must not consume the reserved Ah when PokerKit shows
     # and re-consumes a player's cards during a preflop all-in.
-    owner: int
+    slot: int
 
 
 class _PrismLookup:
@@ -28,9 +57,7 @@ class _PrismLookup:
 
     @staticmethod
     def has_entry(cards):
-        # Five identical ranks do not define a new category. PokerKit will
-        # still try all four-of-a-kind combinations with a real kicker.
-        return len(cards) == 5 and any(c.rank != cards[0].rank for c in cards)
+        return len(cards) == 5
 
     @classmethod
     def get_entry(cls, cards):
@@ -38,7 +65,10 @@ class _PrismLookup:
         if entry is None:
             # Standard tables omit suited pairs/trips. A suited full house
             # or four of a kind would still outrank a flush.
-            if len({c.rank for c in cards}) == 2:
+            distinct = len({c.rank for c in cards})
+            if distinct == 1:
+                entry = pk.Entry(0, pk.Label.FOUR_OF_A_KIND)
+            elif distinct == 2:
                 suit = pk.Suit.CLUB if cards[0].suit != pk.Suit.CLUB else pk.Suit.SPADE
                 entry = pk.StandardHighHand.lookup.get_entry((pk.Card(cards[0].rank, suit), *cards[1:]))
             else:
@@ -48,6 +78,12 @@ class _PrismLookup:
             value = 0
             for rank in sorted((cls.rank_order.index(c.rank) for c in cards), reverse=True):
                 value = value * 13 + rank
+        elif entry.label == pk.Label.FOUR_OF_A_KIND:
+            # A second deck can leave all five board cards (or even all seven
+            # cards) identical in rank. Any real kicker beats a missing one.
+            ranks = [cls.rank_order.index(c.rank) + 1 for c in cards]
+            quads = sorted(ranks)[2]
+            value = quads * 14 + next((rank for rank in ranks if rank != quads), 0)
         # Give every category space for all five base-13 kicker digits.
         return pk.Entry(tuple(pk.Label).index(entry.label) * 13**5 + value, entry.label)
 
@@ -136,6 +172,8 @@ def _configure(game, kind):
         game.streets = pre, replace(flop, board_dealing_count=1), turn, river
     elif kind == "prism":
         game.hand_types = (PrismHand,)
+    elif kind in ("fate", "faces"):
+        game.hand_types = (_per_deal(PrismHand),)
     elif kind in UPGRADES:
         game.hand_types = (_per_deal(UPGRADES[kind]),)
     elif kind == "giant":
@@ -174,8 +212,15 @@ class HexCards:
         # get their refresh window before any board or showdown is run.
         self.game.automations = tuple(a for a in game.automations if a != pk.Automation.HOLE_DEALING)
         self.state = self.game(stacks, len(stacks))
+        # Index supplemental cards by deal position (the pairs, then the board).
+        # Identical faces from the two decks must not consume one another.
+        self._extra_slots = set()
+        if kind == "fate":
+            self.state.automations = tuple(a for a in self.game.automations if a != pk.Automation.CARD_BURNING)
+        if kind in ("numbers", "faces"):
+            self._restrict_deck(NUMBERS if kind == "numbers" else FACES, 2 * len(stacks) + 5)
         if kind == "science":
-            ranks = random.choice(("23456789T", "JQKA"))
+            ranks = random.choice((NUMBERS, FACES))
             deck = self.state.deck_cards
             selected = random.sample([c for c in deck if c.rank in ranks], 5)
             for card in selected:
@@ -184,7 +229,7 @@ class HexCards:
         self.cards = [self._draw(2) for _ in stacks]
         self.original = [pair.copy() for pair in self.cards]
         if kind != "science":
-            self.board5 = self._draw(5)
+            self.board5 = [] if kind == "fate" else self._draw(5)
         if kind == "giant":
             for pair in self.cards:
                 pair.extend(self._draw(1))
@@ -198,6 +243,23 @@ class HexCards:
 
     def _draw(self, count):
         return [repr(self.state.deck_cards.popleft()) for _ in range(count)]
+
+    def _restrict_deck(self, ranks, count):
+        # Reserve eligible cards in shuffled order. At 6+ seats the face
+        # deck runs out on the board; at 9+ even the last holes need extras.
+        deck = self.state.deck_cards
+        eligible = [card for card in deck if card.rank in ranks]
+        reserved = eligible[:count]
+        for card in reserved:
+            deck.remove(card)
+        if len(reserved) < count:
+            self._extra_slots.update(range(len(reserved), count))
+            reserved += random.sample(eligible, count - len(reserved))
+        deck.extendleft(reversed(reserved))
+
+    def _materialize(self, codes, offset):
+        return [_ExtraCard(card.rank, card.suit, pos) if pos in self._extra_slots else card
+                for pos, card in enumerate(pk.Card.parse(*codes), offset)]
 
     def redraw(self, index):
         if (self.kind != "refresh" or self.started or index in self.redrawn
@@ -213,6 +275,7 @@ class HexCards:
             raise ValueError("本手无法选择这张手牌进行质变")
         self.cards[player_index][index] = random.choice(PRISMS)
         self.indices[player_index] = index
+        self._extra_slots.add(2 * player_index + index)
 
     def begin(self):
         if self.started:
@@ -222,20 +285,37 @@ class HexCards:
                 if choice is None:
                     self.choose_prism(i, random.randrange(2))
         self.started = True
+        if self.kind != "fate":
+            self._queue_board()
         deck = self.state.deck_cards
-        flop = [self.board5[self.flop_index]] if self.kind == "basic" else self.board5[:3]
-        # Keep the three regular burns. All are from the unused deck, after
-        # refresh choices, and never replace any of the reserved board.
-        burns = self._draw(3)
-        runout = [burns[0], *flop, burns[1], self.board5[3], burns[2], self.board5[4]]
-        deck.extendleft(reversed(pk.Card.clean("".join(runout))))
         for i, pair in enumerate(self.cards):
-            cards = list(pk.Card.parse(*pair))
-            if self.kind == "prism":
-                j = self.indices[i]
-                cards[j] = _ExtraCard(cards[j].rank, cards[j].suit, i)
+            cards = self._materialize(pair, 2 * i)
             deck.extend(cards)
             self.state.deal_hole(cards, i)
+
+    def _queue_board(self):
+        board = self._materialize(self.board5, 2 * len(self.cards))
+        flop = [board[self.flop_index]] if self.kind == "basic" else board[:3]
+        # Keep the three regular burns. All are from the unused deck, after
+        # refresh choices, and never replace any of the reserved board.
+        deck = self.state.deck_cards
+        burns = [deck.popleft() for _ in range(3)]
+        deck.extendleft(reversed([burns[0], *flop, burns[1], board[3], burns[2], board[4]]))
+
+    @property
+    def fate_pending(self):
+        return (self.kind == "fate" and self.state.street_index == 1
+                and self.state.card_burning_status and not self.board5)
+
+    def finish_fate(self, total: int):
+        if not self.fate_pending or type(total) is not int or total < 0:
+            raise ValueError("当前无法结束命运投注")
+        self.board5 = _fate_board(total)
+        offset = 2 * len(self.cards)
+        self._extra_slots.update(range(offset, offset + 5))
+        self._queue_board()
+        self.state.automations = self.game.automations
+        self.state.burn_card()
 
     def resolve(self):
         """Freeze one random best suit assignment per showdown, never on a fold."""
@@ -261,8 +341,11 @@ class HexCards:
     def phh(self):
         extras = {}
         state = self.state
-        if self.kind == "prism" and self.started:
-            extras["_extras"] = "".join(self.cards[i][j] for i, j in enumerate(self.indices))
+        if self._extra_slots:
+            extras["_extras"] = "".join(
+                repr(c) for op in state.operations if isinstance(op, (pk.HoleDealing, pk.BoardDealing))
+                for c in op.cards if isinstance(c, _ExtraCard)
+            )
         self.resolve()
         if self.resolved and self.cards != self.original:
             # Keep the physical deal in PHH, but show the exact faces chosen

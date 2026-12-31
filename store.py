@@ -12,7 +12,7 @@ from pathlib import Path
 from astrbot_plugin_qqpoker.records import round_stats
 from hand import replay_investments
 
-FRAME_PRICES = {"low": 1, "medium": 2, "high": 3}
+FRAME_PRICES = {"low": 3, "medium": 5, "high": 10, "gilt": 15}
 DIAMOND_COST = 10_000
 WEEKLY_STACK = 5_000
 WEEK = 7 * 86400
@@ -345,6 +345,14 @@ class Store:
         with self.db:
             self._adjust(player, amount)
         player.stack += amount
+
+    def fate_bet(self, player, amount):
+        """Spend account chips without touching the frozen Hold'em stack or score."""
+        if player.bot or type(amount) is not int or not 0 < amount <= player.stack:
+            raise ValueError("无效的命运投注金额")
+        with self.db:
+            self._adjust(player, -amount)
+        player.stack -= amount
 
     def snow_reward(self, sender, recipient, amount):
         """Both accounts must receive the throw reward or neither does."""

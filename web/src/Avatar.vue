@@ -26,6 +26,7 @@ const failed = ref('')
 .frame{position:absolute;pointer-events:none;max-width:none;width:118%;left:50%;top:50%;transform:translate(-50%,-50%)}
 .frame[data-frame=medium]{top:53%}
 .frame[data-frame=high]{width:137%;top:47%}
+.frame[data-frame=gilt]{width:138%}
 .diamond-count {
   position:absolute;bottom:-4px;right:-4px;z-index:1;display:flex;align-items:center;gap:2px;
   padding:1px 4px 1px 2px;border:1px solid #7ce5ff;border-radius:10px;color:#f1fcff;

@@ -3,19 +3,22 @@
 import random
 import sqlite3
 import warnings
+from bisect import bisect_right
 from typing import NamedTuple
 
 import pokerkit as pk
 
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
-from hex_cards import HexCards, HexHistory, high_rank
-from hex_rewards import MAGE_RATE, SNOW_REWARD, WEALTH_CREDIT, account_payoff, mage_refund, settlement_bonuses
+from hex_cards import FATE_TARGETS, HexCards, HexHistory, high_rank
+from hex_rewards import (DUAL_BLACK, DUAL_RED, MAGE_RATE, SNOW_REWARD, WEALTH_CREDIT,
+                         account_payoff, dual_rewards, mage_refund, settlement_bonuses, stand_bonus)
 
 BLINDS = (10, 20)
 HAND_CAP = 3000
 GAME = pk.NoLimitTexasHoldem(tuple(pk.Automation), False, 0, BLINDS, BLINDS[1],
                             mode=pk.Mode.CASH_GAME)
 STREETS = ("翻牌前", "翻牌", "转牌", "河牌")
+FATE_LEVELS = ("随机翻牌", "字母高牌", "一对", "同花", "三条")
 
 
 class HexRule(NamedTuple):
@@ -90,6 +93,28 @@ HEX_POOL = {
         "系统分别用三种两张手牌组合按普通德州比牌，自动取最强五张。最多用两张手牌，也可以只用公共牌。",
         "合计分得的主池和边池份额，额外奖励 15%，向下取整并计分。退回的未跟注筹码不参与加成。",
     )),
+    "stand": HexRule("屹立不倒", "比牌人数越多，主池奖励越高。2 人奖 200，每多一人再奖 225，10 人奖 2,000。", (
+        "按摊牌时未弃牌的人数计算，包含全下玩家。其他人都弃牌时没有奖励。",
+        "奖励只加到主池一次，再由主池赢家平分，计入得分和牌局记录。边池照常分配。",
+    )),
+    "fate": HexRule("命运之卡牌", "首轮下注后可额外投注，合力决定翻牌：500 高牌、1,000 一对、2,000 同花、4,000 三条。", (
+        "翻牌前仍在场的人从庄家左侧起各选一次，包括全下玩家。可不投、输入金额或一键补到下一档，超时或托管不投。达到 4,000 立即结束。",
+        "从头像旁的剩余余额直扣，不进底池、不计分。普通下注额度不变，后续输牌可能使余额为负。",
+        "按全桌总额达到的最高档发前三张公牌。未满 500 随机发；500 档从 J、Q、K、A 中随机取两种，各有 50% 机会出现，再配一张数字牌，花色不全相同。",
+        "手牌来自公共牌池。五张公牌来自独立的额外牌池，可能和手牌相同；转牌、河牌不受档位限制。",
+    )),
+    "numbers": HexRule("物理转魔法", "手牌和公共牌全是 2～10 的数字牌，花色随机。", (
+        "只用数字牌，按普通德州规则比牌。先从公共牌池发手牌，再发公牌，牌数不足时从额外牌池补足。",
+    )),
+    "faces": HexRule("魔法转物理", "手牌和公共牌全是 J、Q、K、A，花色随机。", (
+        "先用公共牌池的 16 张字母牌发手牌，再发公牌。牌数不足时从独立的字母牌池补足，可能出现相同牌面。",
+        "仍取最强五张。五张以上同点数不算新牌型，按四条搭配最佳踢脚牌比较。没有其他点数可用时，踢脚牌最小。",
+    )),
+    "duality": HexRule("物法皆修", f"每张红色公牌让全员获得 {DUAL_RED:,} 筹码，每张黑色公牌让赢家再得 {DUAL_BLACK} 筹码。", (
+        "结算时只数已翻开的公牌，提前结束也算。每张红桃、方块都奖励本手发到牌的所有人，包括已弃牌者。",
+        "每张黑桃、梅花都奖励分得主池或边池的每位赢家。平分时每人拿足奖励，赢多个池也只算一次。",
+        "奖励直接存入账户，不计入底池和得分。",
+    )),
 }
 
 
@@ -145,6 +170,8 @@ class Hand:
         self.refunds = {}
         self.last_refund = {}
         self.snow_rewards = {}
+        self.fate_queue = []
+        self.fate_paid = {}
         if self.deck:
             self.state = self.deck.state
             self.cards = {p.id: self.deck.cards[i] for i, p in enumerate(self.players)}
@@ -178,8 +205,15 @@ class Hand:
             info["flopIndex"] = self.deck.flop_index
         if self.hex_id == "blade":
             info["flopCard"] = self.deck.board5[self.deck.flop_index]
-        if self.hex_id == "lone":
+        if self.hex_id in ("lone", "stand"):
             info["remaining"] = self.remaining
+        if self.hex_id == "stand":
+            info["standBonus"] = stand_bonus(self.remaining)
+        if self.fate_queue or self.fate_paid:
+            total = sum(self.fate_paid.values())
+            level = bisect_right(FATE_TARGETS, total)
+            info["fate"] = dict(total=total, level=level, done=not self.fate_queue,
+                                target=FATE_TARGETS[level] if level < len(FATE_TARGETS) else None)
         if self.hex_id == "snow":
             info["snowReward"] = SNOW_REWARD
         return info
@@ -205,9 +239,55 @@ class Hand:
                 self.redraws[pid] = "used" if self.hex_id == "prism" else "kept"
         self.opening = False
         self.version += 1
+        self._start_fate()
+
+    def _start_fate(self):
+        if self.deck and self.deck.fate_pending:
+            # One turn per live seat, including players all-in with their normal stack.
+            self.fate_queue = [p for p in self.players if p.id not in self.folded]
+            self.actions.clear()
+            self.log.append("命运投注  ·  目标 500 / 1,000 / 2,000 / 4,000")
+
+    def fate_limit(self):
+        player = self.fate_queue[0]
+        balance = player.stack + account_payoff(self, self.players.index(player))
+        return min(max(0, balance), FATE_TARGETS[-1] - sum(self.fate_paid.values()))
+
+    def _act_fate(self, move, amount, timed_out, away, store):
+        player = self.fate_queue[0]
+        total = sum(self.fate_paid.values())
+        if away or timed_out or move == "pass":
+            amount = 0
+        elif move == "fill":
+            amount = FATE_TARGETS[bisect_right(FATE_TARGETS, total)] - total
+        elif move != "invest" or type(amount) is not int or amount <= 0:
+            raise ValueError("请选择不投注、补齐，或输入正整数投注")
+        if amount > self.fate_limit():
+            raise ValueError("余额不足或超过本轮剩余目标")
+        if amount:
+            try:
+                store.fate_bet(player, amount)
+            except sqlite3.Error:
+                raise ValueError("命运投注扣款失败，请重试") from None
+        self.fate_paid[player.id] = amount
+        self.fate_queue.pop(0)
+        self.version += 1
+        total += amount
+        text = f"命运投注 {amount}" if amount else ("托管" if away else "超时" if timed_out else "") + "不投注"
+        self.actions[player.id] = text
+        self.log.append(f"{player.name}  {text}  ·  累计 {total}")
+        if not self.fate_queue or total == FATE_TARGETS[-1]:
+            self.fate_queue.clear()
+            self.deck.finish_fate(total)
+            self.actions.clear()
+            self.log.append(f"命运投注合计 {total}  ·  {FATE_LEVELS[bisect_right(FATE_TARGETS, total)]}")
+            if self.state.status:
+                self.log.append(f"{self.street}  ·  底池 {self.state.total_pot_amount}")
 
     @property
     def actor(self):
+        if self.fate_queue:
+            return self.fate_queue[0]
         index = self.state.actor_index
         return self.players[index] if index is not None else None
 
@@ -217,9 +297,13 @@ class Hand:
 
     @property
     def street(self):
+        if self.fate_queue:
+            return "命运投注"
         return STREETS[self.state.street_index] if self.state.status else "结算"
 
     def legal(self):
+        if self.fate_queue:
+            return None
         s = self.state
         return {"call": s.checking_or_calling_amount, "min": s.min_completion_betting_or_raising_to_amount,
                 "max": s.max_completion_betting_or_raising_to_amount, "matched": max(s.bets),
@@ -238,6 +322,8 @@ class Hand:
     def act(self, move, amount=None, timed_out=False, *, away=False, store=None):
         if self.opening:
             raise ValueError("请等待海克斯开场结束")
+        if self.fate_queue:
+            return self._act_fate(move, amount, timed_out, away, store)
         s, player = self.state, self.actor
         i, street = s.actor_index, self.street
         call = s.checking_or_calling_amount
@@ -277,7 +363,8 @@ class Hand:
             self.refunds[player.id] = self.refunds.get(player.id, 0) + refund
             self.last_refund[player.id] = dict(version=self.version, amount=refund)
             self.log.append(f"{player.name}  大法师返还 {refund} 筹码（不计分）")
-        if s.status and street != self.street:
+        self._start_fate()
+        if s.status and not self.fate_queue and street != self.street:
             self.actions.clear()
             self.log.append(f"{self.street}  ·  底池 {s.total_pot_amount}")
 
@@ -317,6 +404,7 @@ class Hand:
         log = self.log.copy()
         invested = investments(s)
         bonuses = settlement_bonuses(self, awards, invested)
+        credits = dual_rewards(self, awards)
         for i, p in enumerate(self.players):
             rank = ""
             if p.id in revealed and len(self.board) == (3 if self.hex_id == "basic" else 5):
@@ -343,6 +431,12 @@ class Hand:
                 result["refund"] = self.refunds[p.id]
             if p.id in self.snow_rewards:
                 result["snowReward"] = self.snow_rewards[p.id]
+            if p.id in credits:
+                result["dualReward"] = credits[p.id]
+                result["stack"] += credits[p.id]
+                log.append(f"{p.name}  物法皆修奖励 {credits[p.id]} 筹码（不计分）")
+            if self.fate_paid.get(p.id):
+                result["fatePaid"] = self.fate_paid[p.id]
             results.append(result)
         summary = dict(hand=self.number, board=self.board, results=results, awards=awards,
                        log=log, dealer=self.dealer.id, small_blind=BLINDS[0])
@@ -372,6 +466,8 @@ class Hand:
         extra = {}
         if "bonus" in result:
             extra["bonus"] = result["bonus"]
+        if "dualReward" in result:
+            extra["dualReward"] = result["dualReward"]
         if self.hex_id in ("blade", "prism"):
             index = self.deck.indices[i]
             if self.hex_id == "blade" and cards == ["?", "?"]:

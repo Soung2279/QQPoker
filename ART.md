@@ -12,7 +12,7 @@
 | 牌桌颗粒纹理 | [grain.svg](web/public/grain.svg) | SVG 源文件 |
 | 自用表情包，CSS 按 2 × 2 裁切 | [stickers.webp](web/public/stickers.webp) | 透明图集，文字由 [StickerIcon.vue](web/src/StickerIcon.vue) 叠加 |
 
-QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使用默认头像。牌桌主体、筹码、行动高亮和连胜火焰由 CSS 绘制。[Avatar.vue](web/src/Avatar.vue) 在有钻石时于头像右下角显示蓝色 Gem 图标和可用钻石数量。三档头像框由内置 image_gen 生成，导出为 320 × 320 透明 WebP，叠加在头像上。扑克牌、投掷表情和打赏红包使用组件内的 SVG。红包金币由 [ReactionEffects.vue](web/src/ReactionEffects.vue) 使用 CSS 绘制，获胜金币和烟花由 [VictoryFx.vue](web/src/VictoryFx.vue) 使用 Canvas 绘制。
+QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使用默认头像。牌桌主体、筹码、行动高亮和连胜火焰由 CSS 绘制。[Avatar.vue](web/src/Avatar.vue) 将四款 320 × 320 的透明 WebP 头像框叠在头像上，有钻石时在右下角显示蓝色 Gem 图标和可用钻石数量。扑克牌、投掷表情和打赏红包使用组件内的 SVG。红包金币由 [ReactionEffects.vue](web/src/ReactionEffects.vue) 使用 CSS 绘制，获胜金币和烟花由 [VictoryFx.vue](web/src/VictoryFx.vue) 使用 Canvas 绘制。
 
 ## 牌桌光效
 
@@ -20,7 +20,7 @@ QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使�
 
 海克斯背景由 [style.css](web/src/style.css) 的 `.app.hex` 实时绘制，无需额外图片。青蓝、紫红径向渐变上叠加重复锥形渐变的晶体切面，弧光在桌后缓慢移动；桌沿呈彩色金属光泽，桌布换为深蓝色。关闭动画后保留静态纹理和文字提示。主题跨手保留，切回普通模式时恢复夜湖。
 
-[HexIntro.vue](web/src/HexIntro.vue) 在海克斯模式每手开局前全屏展示六边形徽章、彩色标题、规则和发牌倒计时。首轮徽章使用收缩、刷新、宝石、法杖、火焰和双剑图标，第二轮依次为金币、闪电、烧瓶、黑桃、两点骰子、雪花和层叠牌。牌面流光、溶解、切入和桌沿呼吸光见 [hex.css](web/src/hex.css)，发牌和分批翻面由 [deal.ts](web/src/deal.ts) 编排。
+[HexIntro.vue](web/src/HexIntro.vue) 在海克斯模式每手开局前全屏展示六边形徽章、彩色标题、规则和发牌倒计时。首轮徽章使用收缩、刷新、宝石、法杖、火焰和双剑图标，第二轮依次为金币、闪电、烧瓶、黑桃、两点骰子、雪花和层叠牌，第三轮依次为城堡、骰子、二进制、篝火和日蚀。牌面流光、溶解、切入和桌沿呼吸光见 [hex.css](web/src/hex.css)，发牌和分批翻面由 [deal.ts](web/src/deal.ts) 编排。
 
 [HexBadge.vue](web/src/HexBadge.vue) 在公共牌下方常驻显示静态彩色渐变名称和圆形感叹号。整枚标签可点，展开深蓝底、彩色标题的分段说明卡，保留底部操作区。窄屏将街次和观战等状态移到标签下方，给两侧下注金额留出空间。
 
@@ -34,6 +34,10 @@ QQ 头像由服务端通过 `/api/avatar/{handle}` 提供，加载失败时使�
 - 科学狂人的五张公共牌从牌背到翻开均带彩边。「升级：A」和「升级 - 2」分别只给本人手牌中的 A 或 2 加彩边，[Card.vue](web/src/Card.vue) 每 0.8 秒切换一种渐变花色；关闭动画时静态显示四种小花色。摊牌按服务端选定的花色显示。
 - 下雪天由 [Fireworks.vue](web/src/Fireworks.vue) 在桌边交替播放 SVG 烟花，每朵用两条路径绘制彩色和白色射线。他人头像下的「表情」按钮变为彩色，投掷时保留小图标和短促的命中光圈，去掉尾光、飞溅、碎片和投影。成功投掷时双方余额旁各浮起 `+50`。
 - 歌利亚巨人在两轮手牌和五张公牌背面到位后，依座位补发彩边第三张。三张牌呈扇形，手机上压缩间距，亮牌和结算仍按实际参与最佳五张的牌高亮。
+- 屹立不倒在桌沿叠加黄色渐变呼吸光，未弃牌人数越多，光越亮、呼吸越快。底池旁显示当前摊牌可加的筹码。
+- 命运之卡牌在首轮下注完成时扫过彩光。桌心显示已投和下一档目标，五张公牌背面按总额占 4,000 的比例同步填色。额外轮结束后，五张公牌保留彩色流光边框。底部 [Actions.vue](web/src/Actions.vue) 直接显示可投金额、补齐差额和目标牌型。
+- 物理转魔法和魔法转物理分别以蓝、红全屏光幕开场。前者的手牌与公牌带蓝色流光粗边，后者叠加红色发光边和跳动的火焰。关闭动画保留静态牌框。
+- 物法皆修在揭晓后由 [DualityFx.vue](web/src/DualityFx.vue) 按实际翻开的公牌依次演出。红牌闪红光后化作红包飞向桌心，黑牌闪蓝光后飞向各获池玩家头像。两个 Canvas 分层绘制背景金币雨和落点爆散，复用金币纹理，多人获奖时分摊粒子。关闭动画或重新入桌直接显示到账数额。
 
 [LakeFx.vue](web/src/LakeFx.vue) 在夜湖上叠加青金色浮光和流星。[style.css](web/src/style.css) 绘制静止的桌沿金边与行动头像的薄荷色光圈。胜利时桌后升起星芒金币，旋转光束由暖金、橙金、红金过渡到特殊档的青紫色。桌前和桌后金币复用同一套星纹图形。
 
@@ -53,10 +57,15 @@ Use case: stylized-concept. Asset type: edge-to-edge desktop browser game backgr
 
 Use case: stylized-concept. Asset type: one SQUARE full bleed avatar atlas, EXACTLY 3 columns x 3 rows of nine equal square tiles, NO margins NO gutters or grid lines. Tile boundaries exactly at 1/3 and 2/3. In each tile draw a distinct, original and very charming animal player portrait in a premium contemporary illustrated adventure card game, beautiful clean bold shape language with dark fine outlines, polished cel shading, soft rim light, vivid color. Each a close-up, head and shoulders, 3/4 pose, eyes and nose CENTERED IN ITS TILE so that an inscribed circle works as a crop; faces fill their entire respective cells, contrast against simple colorful gradient backdrops. All adults with personality and a confident playful poker face, no text or symbols. Row 1: A smiling orange Shiba Inu dog wearing a dark blue neck scarf on sky blue, a rakish red fox rogue on pale apricot, a gray tuxedo cat in a teal hoodie on turquoise. Row 2: A tan bear in sunglasses against sunflower, a snowy owl with round glasses on plum purple, a cool gray wolf in blue on blue. Row 3: a proud white bunny with a little beret against pink, a handsome raccoon with mask markings on mint, a playful red panda on coral orange. No logos, no cards, no words, no typography, no watermark, no circles/frames. Completely separate square portraits of equal size. Square image.
 
-## 头像框生成提示词
+## 头像框设计与生成提示词
 
-共用要求为正视、对称、方形透明底，中央圆形镂空，轮廓完整，60 像素下可辨识的立体游戏插画，画面仅含框体。
+共用要求为正视、对称、方形透明底，中央圆形镂空，轮廓完整，60 像素下可辨识的立体游戏插画，画面仅含框体。前三款使用内置 `image_gen` 生成。
 
 - [冰蓝银边](web/public/frame-low.webp) 使用抛光银环、冰蓝珐琅与四向蓝色菱形宝石。
 - [翡翠金翼](web/public/frame-medium.webp) 使用亮金圆环、贴合下缘的对称金翼和底部切面绿宝石。
 - [紫金皇冠](web/public/frame-high.webp) 使用紫水晶金边圆环、顶部三尖金冠与底部紫金卷饰。
+- [幻彩鎏金](web/public/frame-gilt.webp) 以矢量绘制的双层鎏金圆环包住彩色棱镜切面，上方镶四芒星，两侧和底部点缀宝石，金色羽饰沿下缘收拢。兑换面板中单独占一行，标记为「最高档」。
+
+幻彩鎏金的备选插画提示词（内置 `image_gen`，透明背景）：
+
+Use case: stylized-concept. Asset type: single square game UI avatar frame, isolated on genuine transparency, no other objects. A legendary rainbow gilt circlet, a polished rich liquid gold double rim entwined with sweeping iridescent enamel and large faceted prismatic crystal inlays shifting from rose and violet through vivid turquoise to warm amber. One small radiant four-point diamond star in a gold setting integrated into the top, balanced by a small gem below. Luxurious, stylized, dimensional, crisp, strong specular highlights and defined dark gold bevels, a bold silhouette that reads at 60px on navy. Perfectly front-on, circular, centered and symmetrical. Large perfectly round completely TRANSPARENT empty portrait opening centered at 50%,50%, diameter about 72% of canvas. Entire outer frame fits with a small transparent margin. Do not intrude into opening. No face, lettering, logo, backdrop, crown, long wings, loose particles, shadow or glow outside the frame.

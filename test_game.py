@@ -241,7 +241,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         player, token = self.store.login_qq("111111", "小麦")
         with self.store.db as db:
-            db.execute("UPDATE players SET score=60000, diamonds=6 WHERE id=?", (player.id,))
+            db.execute("UPDATE players SET score=60000, diamonds=33 WHERE id=?", (player.id,))
         p = t.connect(self.store.find(token))
         other = self.add()
         self.assertEqual(p.frame, "base")
@@ -250,7 +250,7 @@ class TableTest(unittest.TestCase):
         for invalid in (None, [], "special"):
             with self.assertRaises(ValueError):
                 t.command(p, dict(type="redeemFrame", frame=invalid))
-        for frame, remaining in (("low", 5), ("medium", 3), ("high", 0)):
+        for frame, remaining in (("low", 30), ("medium", 25), ("high", 15), ("gilt", 0)):
             for _ in range(2):
                 t.command(p, dict(type="redeemFrame", frame=frame, price=0))
                 self.assertEqual((p.frame, p.diamonds), (frame, remaining))
@@ -261,7 +261,7 @@ class TableTest(unittest.TestCase):
         t.command(p, dict(type="equipFrame", frame="base"))
         t.command(p, dict(type="equipFrame", frame="medium"))
         saved = self.store.find(token)
-        self.assertEqual(saved.owned_frames, ["low", "medium", "high"])
+        self.assertEqual(saved.owned_frames, ["low", "medium", "high", "gilt"])
         self.assertEqual((saved.frame, saved.diamonds, saved.score, saved.stack), ("medium", 0, 60000, 1000))
         self.assertEqual(self.store.ranking()[0]["frame"], "medium")
 

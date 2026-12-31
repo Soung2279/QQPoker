@@ -50,14 +50,64 @@
 [data-hex=blade] .other .pocket{--py:calc(-.93 * var(--face))}
 [data-hex=blade] .other .flying-card:has(.exposed){z-index:1}
 
-/* --heat is the fraction added to a showdown pot, between zero and one. */
-.lone-aura{position:absolute;inset:-2px;border-radius:inherit;
-  background:linear-gradient(145deg,#ff7842,#de0935 42%,#ff4868 70%,#b00023);
-  box-shadow:0 0 calc(13px + 28px * var(--heat)) 5px #ff1248,inset 0 0 15px #ff8972;
+/* Both rails use a 0–1 heat scale, with opposite player-count curves. */
+.lone-aura,.stand-aura{position:absolute;inset:-2px;border-radius:inherit;
   opacity:calc(.38 + var(--heat) * .62)}
-.app:not(.no-motion) .lone-aura{animation:ember calc(2.4s - var(--heat)*1.78s) ease-in-out infinite alternate}
+.lone-aura{
+  background:linear-gradient(145deg,#ff7842,#de0935 42%,#ff4868 70%,#b00023);
+  box-shadow:0 0 calc(13px + 28px * var(--heat)) 5px #ff1248,inset 0 0 15px #ff8972}
+.stand-aura{
+  background:linear-gradient(145deg,#fffac1,#ffc118 42%,#ffed65 70%,#ff9807);
+  box-shadow:0 0 calc(13px + 28px * var(--heat)) 5px #ffca15,inset 0 0 15px #fff595}
+.app:not(.no-motion) :is(.lone-aura,.stand-aura){animation:ember calc(2.4s - var(--heat)*1.78s) ease-in-out infinite alternate}
 @keyframes ember{from{opacity:calc(.16 + var(--heat)*.32)}}
 .lone-rate{font-size:.85em;color:#ffbdaf}
+.stand-rate{font-size:.85em;color:#ffe88d}
+
+.hex-sweep{position:fixed;inset:0;z-index:7;overflow:hidden;pointer-events:none;animation:sweep-light .9s both}
+.hex-sweep:before{content:'';position:absolute;inset:-10% -40%;transform:skewX(-18deg);
+  background:linear-gradient(90deg,transparent 22%,var(--edge) 43%,var(--flare) 50%,#fff 51%,var(--edge) 53%,transparent 67%)}
+.hex-sweep.numbers{--edge:#147bff9e;--flare:#8efbff}
+.hex-sweep.faces{--edge:#ed08259e;--flare:#ffbb68}
+.hex-sweep.fate:before{background:linear-gradient(90deg,transparent 20%,#ac60ff5e 29%,#fd75c693 38%,
+  #ffe387ba 44%,#9afaffda 49%,#fff 50%,#86aaffc7 52%,#e974ff6b 57%,transparent 66%)}
+@keyframes sweep-light{
+  from{transform:translateX(-115%);opacity:0}
+  32%,56%{opacity:1}
+  to{transform:translateX(125%);opacity:0}
+}
+
+.app .pot.fate-meter{border-color:#9ae9ff85;background:#0c213eeb;font-variant-numeric:tabular-nums}
+.fate-meter span{opacity:.45}
+.app .pot.fate-meter b:first-child{color:#83ffe6}
+.fate-cards .deal-card:after{content:'';position:absolute;inset:0;border-radius:9%;pointer-events:none;
+  background:linear-gradient(120deg,#69fff389,#4d8cffb0 28%,#b763fea6 58%,#ff578ab3 77%,#ffd579b8);
+  clip-path:inset(calc(100% - var(--charge)) 0 0);opacity:0;transition:clip-path .38s ease-out,opacity .32s}
+.fate-charging .deal-card:after{opacity:1}
+.fate-charging .deal-card:before{content:'';position:absolute;bottom:var(--charge);width:100%;height:2px;left:0;
+  background:#f5ffff;box-shadow:0 0 7px 2px #75d5ff;border-radius:4px;transition:bottom .38s ease-out;
+  opacity:clamp(0,calc(var(--charge)*100),100%)}
+
+[data-element=numbers]{--element-edge:linear-gradient(125deg,#3865ff,#67dfff,#ecffff,#1080ff,#273afa,#4ceaff,#f1ffff,#288eff);
+  --element-glow:#279fff}
+[data-element=faces]{--element-edge:linear-gradient(120deg,#ff381a,#ff9622,#ffdf83,#ff2f0b,#c50112,#ff4912,#ffbd50,#ff220e);
+  --element-glow:#ff270e}
+[data-element] .deal-card:before{content:'';position:absolute;inset:-2px;z-index:1;pointer-events:none;
+  padding:clamp(2px,calc(var(--card)*.065),5px);border-radius:10%;background:var(--element-edge) 0 0/240% 100%;
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude}
+[data-element] .deal-card{border-radius:9%;box-shadow:0 0 10px 2px var(--element-glow)}
+[data-element=faces] .deal-card:after{content:'';position:absolute;pointer-events:none;inset:-21% 0 99%;transform-origin:bottom;
+  background:linear-gradient(0deg,#ffb121 2%,#fa380c 48%,#ff171761);
+  clip-path:polygon(0 100%,4% 43%,14% 70%,22% 16%,24% 44%,34% 73%,42% 31%,49% 5%,53% 47%,65% 68%,74% 23%,79% 66%,94% 38%,100% 100%)}
+.app:not(.no-motion) [data-element] .deal-card:before{animation:hex-flow 1.75s ease-in-out infinite alternate}
+.app:not(.no-motion) [data-element=faces] .deal-card:after{animation:card-fire .49s ease-in-out infinite alternate}
+.app:not(.no-motion) [data-element=faces] :nth-child(even)>.deal-card:after{animation-delay:-.37s;animation-duration:.54s}
+@keyframes card-fire{
+  from{transform:scale(.96,.64) skewX(-8deg);opacity:.76}
+  52%{transform:scale(.88,.96) skewX(7deg);opacity:1}
+  to{transform:scale(1,.78) skewX(-3deg);opacity:.86}
+}
+.dual-credit{color:#ffe180;font-weight:700;white-space:nowrap}
 
 .available:is(.wealth,.glass){position:relative;width:max-content;font-weight:700}
 .available.wealth{color:#ffefac}
@@ -82,6 +132,10 @@
   .hero .redraw svg{width:16px;height:16px}
   .hero .redraw:before{inset:-2px;padding:2px}
   .app .deal-card.prismatic:before{inset:-1.5px;padding:1.5px}
+  [data-element] .deal-card:before{inset:-1.25px}
+  [data-element] .deal-card{box-shadow:0 0 6px 1px var(--element-glow)}
+  [data-element=faces] .community .deal-card:after{top:-14%}
+  .other .dual-credit{font-size:9px}
   .app [data-hex=blade] .other .pocket{--card:clamp(24px,7.4vw,35px);--py:calc(-1.07 * var(--face))}
   .app [data-hex=blade] .other.acting .pocket{margin-top:-6px}
   .app [data-hex=blade] .other .timer{top:5px}

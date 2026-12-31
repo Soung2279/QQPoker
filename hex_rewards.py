@@ -7,6 +7,8 @@ from collections import defaultdict
 WEALTH_CREDIT = 3000
 SNOW_REWARD = 50
 MAGE_RATE = (30, 50)
+DUAL_RED = 1000
+DUAL_BLACK = 500
 
 
 def account_payoff(hand, index: int) -> int:
@@ -28,6 +30,37 @@ def mage_refund(amount: int) -> int:
     return amount * random.randint(*MAGE_RATE) // 100
 
 
+def stand_bonus(remaining: int) -> int:
+    """Fixed showdown prize, once per hand regardless of the number of pots."""
+    return min(2000, 200 + 225 * (remaining - 2)) if remaining >= 2 else 0
+
+
+def dual_rewards(hand, awards: list[dict]) -> dict[int, int]:
+    """Only exposed board cards grant account credits, never score."""
+    if hand.hex_id != "duality":
+        return {}
+    board = hand.board
+    everyone = sum(card[-1] in "dh" for card in board) * DUAL_RED
+    extra = sum(card[-1] in "cs" for card in board) * DUAL_BLACK
+    winners = {award["id"] for award in awards if award["amount"] > 0}
+    return {p.id: everyone + (extra if p.id in winners else 0)
+            for p in hand.players if everyone or (extra and p.id in winners)}
+
+
+def _boost_pot(winners: list[dict], extra: int) -> dict[int, int]:
+    """Split the enlarged pot once, respecting the original seat order."""
+    if not winners or not extra:
+        return {}
+    share, odd = divmod(sum(w["amount"] for w in winners) + extra, len(winners))
+    bonuses = {}
+    for i, winner in enumerate(winners):
+        # PokerKit gives the entire remainder to the first Hold'em winner.
+        payout = share + (odd if i == 0 else 0)
+        bonuses[winner["id"]] = payout - winner["amount"]
+        winner["amount"] = payout
+    return {pid: delta for pid, delta in bonuses.items() if delta}
+
+
 def lone_bonus(awards: list[dict], remaining: int) -> dict[int, int]:
     """Re-split each boosted pot in place; return changes to PokerKit payoffs."""
     if not 2 <= remaining < 10:
@@ -39,13 +72,8 @@ def lone_bonus(awards: list[dict], remaining: int) -> dict[int, int]:
     for winners in pools.values():
         total = sum(w["amount"] for w in winners)
         extra = total * (10 - remaining) // 8
-        share, odd = divmod(total + extra, len(winners))
-        # Awards arrive in PokerKit seat order. Hold'em assigns any remainder
-        # to the first winner, even when the original split had odd chips too.
-        for i, winner in enumerate(winners):
-            payout = share + (odd if i == 0 else 0)
-            bonuses[winner["id"]] += payout - winner["amount"]
-            winner["amount"] = payout
+        for pid, delta in _boost_pot(winners, extra).items():
+            bonuses[pid] += delta
     return {pid: delta for pid, delta in bonuses.items() if delta}
 
 
@@ -53,6 +81,8 @@ def settlement_bonuses(hand, awards: list[dict], invested: list[int]) -> dict[in
     """Include win boosts in public awards and return signed score adjustments."""
     if hand.hex_id == "lone":
         return lone_bonus(awards, hand.remaining)
+    if hand.hex_id == "stand":
+        return _boost_pot([w for w in awards if w["pool"] == 0], stand_bonus(hand.remaining))
     if hand.hex_id not in ("glass", "giant"):
         return {}
     rate = 30 if hand.hex_id == "glass" else 15

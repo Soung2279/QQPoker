@@ -409,8 +409,11 @@ class Table:
             self.advance(1.3)
 
     def begin_betting(self):
+        start = len(self.hand.log)
         self.hand.begin()
-        self.advance(0)
+        for text in self.hand.log[start:]:
+            self.notice(text, "bet")
+        self.advance(.9 if self.hand.fate_queue else 0)
         if self.hand.actor and self.hand.actor.id in self.forced:
             self.act("fold", away=True)
 
@@ -426,7 +429,8 @@ class Table:
             for p in h.players:
                 if p.id in self.forced:
                     self.leave(p, kicked=True)
-            self.deadline = time.time() + 5 + delay
+            duration = 8 if h.hex_id == "duality" and h.board else 5
+            self.deadline = time.time() + duration + delay
             if self.announce and highlights(h.summary, {p.id for p in h.players if p.qq}):
                 self.announce(h.number)
         else:
@@ -443,12 +447,14 @@ class Table:
     def _act_once(self, move, amount, timeout, away):
         h = self.hand
         start, previous = len(h.log), len(h.board)
+        was_fate = bool(h.fate_queue)
         pid = h.actor.id
         h.act(move, amount, timeout, away=away, store=self.store)
-        self.missed[pid] = self.missed.get(pid, 0) + 1 if timeout else 0
+        if not was_fate or not timeout:
+            self.missed[pid] = self.missed.get(pid, 0) + 1 if timeout else 0
         for text in h.log[start:]:
-            self.notice(text, "fold" if move == "fold" else "bet")
-        self.advance(.4 * (len(h.board) - previous))
+            self.notice(text, "fold" if move == "fold" and not was_fate else "bet")
+        self.advance(.9 if h.fate_queue and not was_fate else .4 * (len(h.board) - previous))
 
     def finish(self):
         self.hand = None
@@ -539,6 +545,9 @@ class Table:
                 self.begin_betting()
             elif self.hand.summary:
                 self.finish()
+            elif self.hand.fate_queue:
+                managed = self.managed(self.hand.actor)
+                self.act("pass", away=managed, timeout=not managed)
             elif self.hand.actor.bot:
                 self.act(*self.hand.bot_action())
             elif self.managed(self.hand.actor):
@@ -666,8 +675,10 @@ class Table:
             if "pending" not in h.redraws.values():
                 self.deadline = time.time() + .85
         elif kind == "move":
-            if (not h or h.actor != p or h.number != data.get("hand") or
-                    h.version != data.get("version") or time.time() >= self.deadline):
+            if (not h or h.actor != p or self.managed(p) or self.paused_since is not None
+                    or type(data.get("hand")) is not int or h.number != data["hand"]
+                    or type(data.get("version")) is not int or h.version != data["version"]
+                    or time.time() >= self.deadline):
                 raise ValueError("行动已更新，请以当前牌桌为准")
             self.act(data.get("move"), data.get("amount"))
         elif kind in ("redeemFrame", "equipFrame"):
@@ -761,6 +772,8 @@ class Table:
                        expires=time.time() + self.tip_until - time.monotonic())
         phase = ("result" if h.summary else "play") if h else "starting" if self.deadline else "idle"
         mechanism = h.hex_view() if h else None
+        if h and h.fate_queue and h.actor == p and not self.managed(p):
+            mechanism["fate"]["max"] = h.fate_limit()
         if h and h.opening:
             phase = "opening"
         ballot = None

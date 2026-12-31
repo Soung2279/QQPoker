@@ -11,6 +11,7 @@ import PlayerPopover from './PlayerPopover.vue'
 import ReactionEffects from './ReactionEffects.vue'
 import RefillAction from './RefillAction.vue'
 import VictoryFx from './VictoryFx.vue'
+import DualityFx from './DualityFx.vue'
 import LakeFx from './LakeFx.vue'
 import TurnRing from './TurnRing.vue'
 import StackText from './StackText.vue'
@@ -29,6 +30,14 @@ const locked = computed(()=>props.t.watchOnly || mine.value?.away || opening.val
 const animateOpening = ref(false)
 const dealing = ref(false)
 const activeHex = computed(()=>dealing.value || props.t.phase==='intro' ? undefined : props.t.hex?.id)
+const sweep = ref<'numbers'|'faces'|'fate'>()
+const element = computed(()=>{
+  const kind = props.t.hex?.id
+  if ((kind==='numbers' || kind==='faces') && props.t.phase!=='intro' && !sweep.value) return kind
+})
+const fate = computed(()=>props.t.hex?.id==='fate' ? props.t.hex.fate : undefined)
+const charging = computed(()=>fate.value && !fate.value.done ? fate.value : undefined)
+const charge = computed(()=>Math.min(100,(fate.value?.total ?? 0)/4000*100)+'%')
 const flexRank = computed(()=>{
   if (props.t.phase==='result') return ''
   if (activeHex.value==='ace') return 'A'
@@ -45,7 +54,8 @@ const community = computed(()=>{
     const exposed = hex?.id==='blade' && index===keep
     const vanish = basic && index<3 && index!==keep
     const code = board[i] ?? (exposed ? hex.flopCard : undefined) ?? (hex ? '?' : '')
-    return {index,code,exposed,vanish,prismatic:exposed || (basic && !vanish) || activeHex.value==='science'}
+    const prismatic = exposed || (basic && !vanish) || activeHex.value==='science' || fate.value?.done
+    return {index,code,exposed,vanish,prismatic}
   })
 })
 const lone = computed(()=>{
@@ -53,6 +63,11 @@ const lone = computed(()=>{
   if (hex?.id!=='lone') return
   const remaining = hex.remaining ?? 10
   return {remaining,bonus:remaining<2?0:(10-remaining)/8}
+})
+const stand = computed(()=>{
+  const hex = props.t.hex
+  if (hex?.id!=='stand' || props.t.phase==='intro') return
+  return {heat:Math.max(0,((hex.remaining ?? 2)-2)/8),bonus:hex.standBonus ?? 0}
 })
 const profile = computed(()=>locked.value && !(quickStickers.value && props.t.refillsLeft!==null)
   ? undefined : people.value.find(p=>p.id===selected.value))
@@ -80,6 +95,8 @@ const limitEffect = computed(()=>{
 })
 defineExpose({resolving})
 const celebrating = ref(false)
+const duality = computed(()=>props.t.hex?.id==='duality' && props.t.phase==='result' && props.t.board.length>=3)
+const paidIds = computed(()=>[...new Set(props.t.awards.filter(a=>a.amount>0).map(a=>a.id))])
 const tiers:Tier[] = ['special','high','medium','low']
 const winners = computed(()=>resolving.value ? [] : people.value.filter(p=>(p.delta??0)>0))
 const winnerIds = computed(()=>new Set(winners.value.map(p=>p.id)))
@@ -112,6 +129,7 @@ function reset(){
   animations = gsap.context(()=>{})
   beforeShowdown.value = undefined
   celebrating.value = false
+  sweep.value = undefined
   animateOpening.value = false
   dealing.value = false
 }
@@ -153,16 +171,18 @@ watch(()=>props.t, async (n,o) => {
     && o.seats.some(prev=>prev?.id===p.id && prev.redraw==='pending')) : []
   const changed = fresh || end || n.phase!==o.phase || n.version!==o.version || swaps.length
   if (!changed || document.hidden) return
-  if (n.legal) effect('turn')
+  if (n.legal || (charging.value && n.actor===n.me.id)) effect('turn')
   else if (fresh || swaps.length || n.board.length>o.board.length) effect('deal')
   else if (n.phase==='play') effect('bet')
   if (!motion.value || !stage.value) {
     if (end && (mine.value?.delta || 0)>0) effect('win')
     return
   }
+  if (fresh && opening.value && (n.hex?.id==='numbers' || n.hex?.id==='faces')) sweep.value=n.hex.id
+  if (charging.value && !o.hex?.fate) sweep.value='fate'
   if(end) beforeShowdown.value=o
   const pot = stage.value.querySelector('.pot')
-  if (pot && (end || n.board.length>o.board.length)) {
+  if (pot && (end || n.board.length>o.board.length || (charging.value && !o.hex?.fate))) {
     animations.add(()=>stage.value?.querySelectorAll('.wager').forEach(el=>toss(el,pot)))
   }
   await nextTick()
@@ -189,7 +209,8 @@ watch(()=>props.t, async (n,o) => {
       })
     } else if (o.actor && !fresh) {
       const owner = seat(o.actor)
-      const dest = owner?.querySelector('.wager')
+      const dest = o.hex?.fate && !o.hex.fate.done && (n.hex?.fate?.total ?? 0)>o.hex.fate.total
+        ? root.querySelector('.pot') : owner?.querySelector('.wager')
       if (owner && dest) toss(owner,dest)
     }
   })
@@ -201,12 +222,15 @@ function fold(el:Element, done:()=>void) {
 </script>
 
 <template>
-  <div ref="stage" class="poker-table" :data-tier="tier" :data-hex="t.hex?.id" :class="{'hex-opening':animateOpening}">
+  <div ref="stage" class="poker-table" :data-tier="tier" :data-hex="t.hex?.id" :data-element="element" :class="{'hex-opening':animateOpening}">
+    <div v-if="sweep" class="hex-sweep" :class="sweep" aria-hidden="true" @animationend.self="sweep=undefined"/>
     <Fireworks v-if="motion && activeHex==='snow' && t.phase!=='result'"/>
     <LakeFx v-else-if="motion"/>
-    <VictoryFx v-if="celebrating && tier && stage" :root="stage" :tier="tier" @done="celebrating=false"/>
+    <DualityFx v-if="celebrating && duality && stage" :root="stage" :board="t.board" :paid-ids="paidIds" @done="celebrating=false"/>
+    <VictoryFx v-else-if="celebrating && tier && stage" :root="stage" :tier="tier" @done="celebrating=false"/>
     <div class="rail">
       <div v-if="lone" class="lone-aura" :style="{'--heat':lone.bonus}" aria-hidden="true"/>
+      <div v-if="stand" class="stand-aura" :style="{'--heat':stand.heat}" aria-hidden="true"/>
       <div class="felt"><div class="line"></div></div>
     </div>
     <div class="table-center" v-if="t.phase==='idle'||t.phase==='starting'">
@@ -243,8 +267,14 @@ function fold(el:Element, done:()=>void) {
       </template>
     </div>
     <div v-else-if="!t.hexVote && t.phase!=='intro'" class="table-center board">
-      <div class="pot" v-if="t.phase==='play' || opening"><i class="chip gold"/>底池 <b>{{fmt(t.pot)}}</b>
+      <div v-if="charging" class="pot fate-meter" aria-live="polite">
+        已投 <b>{{fmt(charging.total)}}</b><span>/</span>
+        <template v-if="charging.target">目标 <b>{{fmt(charging.target)}}</b></template>
+        <template v-else>已满级</template>
+      </div>
+      <div class="pot" v-else-if="t.phase==='play' || opening"><i class="chip gold"/>底池 <b>{{fmt(t.pot)}}</b>
         <span class="lone-rate" v-if="lone && lone.remaining>1">摊牌 +{{lone.bonus*100}}%</span>
+        <span class="stand-rate" v-if="stand?.bonus">摊牌 +{{fmt(stand.bonus)}}</span>
       </div>
       <div class="pot" v-else-if="resolving">摊牌中</div>
       <div class="payout" v-else>
@@ -258,7 +288,7 @@ function fold(el:Element, done:()=>void) {
         </template>
         <template v-else>平分底池</template>
       </div>
-      <div class="community">
+      <div class="community" :class="{'fate-cards':fate,'fate-charging':charging}" :style="fate && {'--charge':charge}">
         <div v-for="card in community" :key="`${t.hand}-${card.index}`" class="slot" :class="{vanish:card.vanish}">
           <DealCard v-if="card.code" :code="card.code" :high="highlights.has(card.code)"
             :class="{prismatic:card.prismatic, exposed:card.exposed}"/>
@@ -303,8 +333,9 @@ function fold(el:Element, done:()=>void) {
             <StackText :key="`${t.hand}-${p.id}`" :player="displayed(p)"
               :refund-source="t.hex?.id==='basic' && p.id===t.me.id ? street : undefined">
               <span class="available" :class="p.active && limitEffect"
-                :title="(t.phase==='play'||opening) && p.active?'本手剩余筹码 / 本手带入额度':'下一手可用筹码 / 带入额度'">
-                {{displayed(p).available}}/{{displayed(p).handLimit}}
+                :title="displayed(p).dualReward?'物法皆修奖励，已到账，不计分':(t.phase==='play'||opening) && p.active?'本手剩余筹码 / 本手带入额度':'下一手可用筹码 / 带入额度'">
+                <span class="dual-credit" v-if="displayed(p).dualReward">另得 {{signed(displayed(p).dualReward!)}}</span>
+                <template v-else>{{displayed(p).available}}/{{displayed(p).handLimit}}</template>
                 <LimitBurst v-if="animateOpening && p.active && limitEffect" :coins="limitEffect==='wealth'"/>
               </span>
             </StackText>

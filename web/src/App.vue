@@ -122,6 +122,9 @@ watch(()=>t.value?.phase, phase=>{
 watch(()=>t.value?.actor, actor=>{
   if (panel.value==='catalog' && actor && actor===t.value?.me.id) open('')
 })
+watch(()=>t.value?.hex?.fate?.max!=null, choosing=>{
+  if (choosing) open('')
+})
 watch(()=>t.value?.settlementVersion, ()=>{
   if(panel.value==='ranking' && !t.value?.watchOnly) send('ranking')
 })
@@ -312,7 +315,7 @@ onMounted(()=>{
                   <time>{{when(r.date)}}</time><b :class="r.delta>=0?'plus':'minus'">{{signed(r.delta)}}</b><ChevronDown :size="16"/>
                 </button>
                 <div class="details" v-if="expanded===r.hand">
-                  <div class="tiny" v-if="r.board.length"><Card v-for="c in r.board" :key="c" :code="c"/></div>
+                  <div class="tiny" v-if="r.board.length"><Card v-for="(c,k) in r.board" :key="k" :code="c"/></div>
                   <div class="row" v-for="p in r.results" :key="p.id"><bdi>{{p.name}}</bdi>
                     <div class="tiny"><Card v-for="(c,k) in p.cards" :key="k" :code="c"/></div>
                     <span v-if="p.rank" class="rank">{{p.rank}}</span><b class="push">{{signed(p.delta)}}
@@ -320,6 +323,8 @@ onMounted(()=>{
                       <small v-if="p.covered" class="hex-history">系统垫付 {{fmt(p.covered)}}</small>
                       <small v-if="p.refund" class="hex-history">另返 {{signed(p.refund)}}</small>
                       <small v-if="p.snowReward" class="hex-history">互动另得 {{signed(p.snowReward)}}</small>
+                      <small v-if="p.dualReward" class="hex-history">公牌奖励 {{signed(p.dualReward)}}</small>
+                      <small v-if="p.fatePaid" class="hex-history">命运投注 −{{fmt(p.fatePaid)}}</small>
                     </b>
                   </div>
                   <div class="detail-log" v-for="(line,j) in r.log" :key="j">{{ line }}</div>

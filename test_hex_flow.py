@@ -116,7 +116,7 @@ class HexFlowTest(unittest.TestCase):
                 self.expire()
                 self.assertEqual(t.view(b)["hex"]["details"], details)
                 while t.hand.actor:
-                    t.act("call")
+                    t.act("pass" if t.hand.fate_queue else "call")
                 settled = t.view(a)
                 self.assertEqual(settled["handCap"], 3000)
                 self.assertEqual(seat(settled, a)["available"], min(3000, a.stack))

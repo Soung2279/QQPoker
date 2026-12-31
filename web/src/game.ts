@@ -1,6 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 
-export type Frame = 'base' | 'low' | 'medium' | 'high'
+export type Frame = 'base' | 'low' | 'medium' | 'high' | 'gilt'
 export interface Player {
   frame?: Frame
   id: number; name: string; avatar: number; stack: number; score: number; diamonds?: number
@@ -19,7 +19,7 @@ export interface Seat extends Player {
   available: number; handLimit: number; streak: number; canReceiveTip: boolean
   active: boolean; offline: boolean; away: boolean; leaving: boolean; cards?: string[]; bet?: number
   folded?: boolean; dealer?: boolean; action?: string; delta?: number; rank?: string; best?: string[]
-  tier?: Tier | null; bonus?: number
+  tier?: Tier | null; bonus?: number; dualReward?: number
   redraw?: 'pending'|'kept'|'used'; hexIndex?: number
   refund?: {version:number; amount:number}
 }
@@ -28,16 +28,19 @@ export interface HexSummary {
 }
 export interface Hex extends HexSummary {
   id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'|'wealth'|'glass'|'science'|'ace'|'two'|'snow'|'giant'
+    | 'stand'|'fate'|'numbers'|'faces'|'duality'
     | 'king' // Historical hands and pre-catalog servers only.
   details?: string[]
   flopIndex?: number; flopCard?: string; remaining?: number; snowReward?: number
+  standBonus?: number
+  fate?: {total:number; target:number|null; level:number; done:boolean; max?:number}
 }
 export interface Round {
   hand: number; board: string[]; mine: string[]; log: string[]; delta: number; date: string
   hex?: Pick<Hex,'id'|'title'>
   results: {
     id: number; name: string; cards: string[]; rank: string; delta: number
-    bonus?: number; refund?: number; covered?: number; snowReward?: number
+    bonus?: number; refund?: number; covered?: number; snowReward?: number; dualReward?: number; fatePaid?: number
   }[]
 }
 export interface EventRow { id: number; text: string; kind: string; time: number }
@@ -47,7 +50,7 @@ export interface HexVote {
 }
 export interface Snapshot {
   ownedFrames?: Frame[]
-  framePrices?: Record<Exclude<Frame, 'base'>, number>
+  framePrices?: Partial<Record<Exclude<Frame, 'base'>, number>>
   weeklyDue?: number; settling?: boolean; settlementVersion?: number
   handCap: number; refillAmount: number; turnSeconds: number
   me: Player; seats: (Seat|null)[]; queue: number; version: number; hand: number
