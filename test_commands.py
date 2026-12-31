@@ -11,6 +11,7 @@ from astrbot_plugin_qqpoker.commands import Command, PokerCommands, parse
 from astrbot_plugin_qqpoker.records import highlights, stats, victory_tier
 from store import Store
 from table import Table
+from test_game import finish_standard, start_standard
 
 BOT = "12345000"
 PLAYER = "12345678"
@@ -67,11 +68,11 @@ class CommandTest(unittest.TestCase):
         table = Table(store)
         table.connect(store.login_qq(PLAYER, "A")[0])
         table.connect(store.login_qq(OTHER, "B")[0])
-        table.start()
+        start_standard(table)
         table.act("raise", 800)
         table.act("fold")
         self.assertEqual(stats(path, PLAYER), dict(name="A", hands=0, score=20, rate=0, average=0, diamonds=0))
-        table.finish()
+        finish_standard(table)
         table.act("call")
         table.act("call")
         table.act("raise", 20)

@@ -9,7 +9,8 @@ ANNOUNCE_MIN_WIN = 5000
 
 def round_stats(summary, result):
     """A settled hand counts once if the flop was dealt, including a later fold."""
-    if len(summary["board"]) < 3:
+    flop_size = 1 if summary.get("hex", {}).get("id") == "basic" else 3
+    if len(summary["board"]) < flop_size:
         return 0, 0, 0.0, 0
     delta = result["delta"]
     return 1, int(delta > 0), 100.0 * result["invested"] / delta if delta else 0.0, delta

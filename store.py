@@ -141,7 +141,8 @@ class Store:
                         SELECT count(*), coalesce(sum(r.delta>0),0),
                                total(CASE WHEN r.delta=0 THEN 0.0 ELSE 100.0*r.invested/r.delta END)
                         FROM results r JOIN hands h ON r.hand=h.id
-                        WHERE r.player=p.id AND json_array_length(h.summary,'$.board')>=3
+                        WHERE r.player=p.id AND json_array_length(h.summary,'$.board') >=
+                            CASE json_extract(h.summary,'$.hex.id') WHEN 'basic' THEN 1 ELSE 3 END
                     )""")
             if "rate_base" not in columns:
                 db.execute("ALTER TABLE players ADD COLUMN rate_base INTEGER NOT NULL DEFAULT 0")
@@ -152,7 +153,8 @@ class Store:
                     UPDATE players AS p SET counted_score = (
                         SELECT coalesce(sum(r.delta),0)
                         FROM results r JOIN hands h ON r.hand=h.id
-                        WHERE r.player=p.id AND json_array_length(h.summary,'$.board')>=3
+                        WHERE r.player=p.id AND json_array_length(h.summary,'$.board') >=
+                            CASE json_extract(h.summary,'$.hex.id') WHEN 'basic' THEN 1 ELSE 3 END
                     )""")
             if not {"rate_sum", "rate_base", "counted_score", "diamonds"} <= columns:
                 db.execute("DROP VIEW IF EXISTS player_profiles")
@@ -318,6 +320,14 @@ class Store:
             (max(0, balance), max(0, -balance), score, player.id, player.stack, player.score))
         if not updated.rowcount:
             raise ValueError("余额已变化，请重新入桌")
+
+    def refund(self, player, amount):
+        """Credit a mage refund immediately without adding score or a refill."""
+        if player.bot or type(amount) is not int or amount <= 0:
+            raise ValueError("无效的筹码返还")
+        with self.db:
+            self._adjust(player, amount, 0)
+        player.stack += amount
 
     def refill(self, player):
         if player.stack > 0 or player.bot:

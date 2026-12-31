@@ -1,0 +1,85 @@
+.hex .toast{min-width:0;width:max-content;max-width:90vw}
+.hex .street{position:relative;letter-spacing:.04em}
+.street .hex-name,.round .hex-history{font-weight:700;background:linear-gradient(100deg,#ffecb8,#79fff0,#efbfff);
+  background-clip:text;color:transparent}
+.street .hex-name:disabled{opacity:1;filter:none}
+.round .hex-history{display:block;font-size:11px;line-height:1.45}
+.round .row b .hex-history{text-align:right;white-space:nowrap}
+.app.hex{--spectrum:linear-gradient(115deg,#98fcff,#c3a2ff,#ff98da,#ffea89,#98fcff,#c3a2ff,#ff98da,#ffea89,#98fcff)}
+.deal-card.prismatic:before,.hero .redraw:before{content:'';position:absolute;inset:-2.5px;
+  border-radius:10%;background:var(--spectrum) 0 0/260% 100%;padding:2.5px;
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;
+  pointer-events:none;z-index:1}
+.prismatic{filter:drop-shadow(0 0 5px #7ecffe9c)}
+.app:not(.no-motion) .prismatic:before,.app:not(.no-motion) .redraw:before{animation:hex-flow 2.4s ease-in-out infinite alternate}
+@keyframes hex-flow{to{background-position:100% 0}}
+.hex-opening[data-hex=basic] .prismatic,.hex-opening[data-hex=blade] .exposed,.hex-opening[data-hex=prism] .prismatic{
+  animation:hex-glow .38s 1.85s ease-in backwards}
+.hex-opening[data-hex=blade] .community .exposed{animation-delay:1.26s}
+.app .hex-opening .prismatic:not(.concealed):before,.app .hex-opening[data-hex=basic] .prismatic:before{
+  animation:hex-flow 2.4s ease-in-out infinite alternate,hex-border .38s 1.85s backwards}
+.app .hex-opening[data-hex=blade] .community .exposed:before{animation-delay:0s,1.26s}
+@keyframes hex-glow{from{filter:none}}
+@keyframes hex-border{from{opacity:0}}
+
+/* The two discarded flop backs dissolve before their slots close up. */
+.community .vanish{animation:close-slot .42s 1.96s ease-in-out forwards}
+.community .vanish .deal-card,.turn-card .original{
+  mask:linear-gradient(135deg,transparent 44%,#000 56%) 100% 100%/260% 260% no-repeat;
+  animation:dissolve .64s 1.32s ease-in forwards}
+@keyframes dissolve{50%{filter:brightness(2.6) saturate(1.3)}to{mask-position:0 0;opacity:0}}
+@keyframes close-slot{to{width:0;margin-right:calc(-1 * var(--gap));opacity:0}}
+.turn-card .original{position:absolute;inset:0;animation-delay:1.47s}
+.turn-card:has(.original)>.playing-card:first-child{animation:cut-in .5s 1.92s ease-out backwards}
+@keyframes cut-in{from{opacity:0;transform:translate(28%,-24%) rotate(17deg) scale(.78);filter:brightness(2.7)}}
+
+.hero .redraw{position:absolute;left:calc(100% + 14px);top:6%;width:clamp(52px,var(--card),72px);
+  min-height:44px;gap:3px;pointer-events:auto;border-radius:11px;color:#e5fcff;font-weight:700;
+  background:linear-gradient(125deg,#1d579d,#522f83);box-shadow:0 0 16px #91deff66}
+.hero .redraw:before{border-radius:13px}
+.hero .redraw svg{width:17px}
+.hero:has(.redraw){z-index:4}
+.hex-opening .redraw{animation:redraw-ready .22s 1.12s backwards}
+@keyframes redraw-ready{from{visibility:hidden;opacity:0;transform:translateX(-9px)}}
+.hero .pocket:has(.redraw) .flying-card:nth-child(2){transform:translateX(-1%) rotate(7deg)}
+
+/* Keep both the rank and the suit above the portrait, whichever card is exposed. */
+[data-hex=blade] .other .pocket{--py:calc(-.93 * var(--face))}
+[data-hex=blade] .other .flying-card:has(.exposed){z-index:1}
+
+/* --heat is the fraction added to a showdown pot, between zero and one. */
+.lone-aura{position:absolute;inset:-2px;border-radius:inherit;
+  background:linear-gradient(145deg,#ff7842,#de0935 42%,#ff4868 70%,#b00023);
+  box-shadow:0 0 calc(13px + 28px * var(--heat)) 5px #ff1248,inset 0 0 15px #ff8972;
+  opacity:calc(.38 + var(--heat) * .62)}
+.app:not(.no-motion) .lone-aura{animation:ember calc(2.4s - var(--heat)*1.78s) ease-in-out infinite alternate}
+@keyframes ember{from{opacity:calc(.16 + var(--heat)*.32)}}
+.lone-rate{font-size:.85em;color:#ffbdaf}
+@media(max-width:760px),(max-aspect-ratio:10/11){
+  .hero .redraw{left:calc(100% + 9px);top:-4px;width:42px;height:42px;flex-direction:column;
+    font-size:11px;line-height:1;gap:4px}
+  .hero .redraw svg{width:16px;height:16px}
+  .hero .redraw:before{inset:-2px;padding:2px}
+  .app .deal-card.prismatic:before{inset:-1.5px;padding:1.5px}
+  .app [data-hex=blade] .other .pocket{--card:clamp(24px,7.4vw,35px);--py:calc(-1.07 * var(--face))}
+  .app [data-hex=blade] .other.acting .pocket{margin-top:-6px}
+  .app [data-hex=blade] .other .timer{top:5px}
+  .app [data-hex=blade] .s3 .pocket{--px:-5px}
+  .app [data-hex=blade] .s7 .pocket{--px:5px}
+  .app.hex .street-tag{position:absolute;top:100%;left:50%;transform:translateX(-50%);font-size:11px}
+  .app.hex .street-tag::first-letter{color:transparent}
+}
+@media(max-width:760px) and (max-height:730px){
+  .app [data-hex=blade] .other .pocket{--py:-31px;--card:clamp(22px,6.8vw,26px)}
+  .app [data-hex=blade] .other{--ly:39px}
+  .app [data-hex=blade] .other .player-info{margin-top:-10px;padding-block:1px}
+  .app [data-hex=blade] .other .available{font-size:9px}
+  .app [data-hex=blade] .wager{font-size:9px;padding-inline:4px}
+  .app [data-hex=blade] :is(.s2,.s8){--wy:calc(.21 * (max(600px,100dvh) - 138px) - 20px)}
+  .app [data-hex=blade] .s2{--wx:68px}
+  .app [data-hex=blade] .s8{--wx:-68px}
+}
+@media(max-width:345px) and (max-height:730px){
+  .app.hex .hero .redraw{left:calc(100% + 6px);width:36px}
+  .app [data-hex=blade] .hero{--wx:-67px}
+}

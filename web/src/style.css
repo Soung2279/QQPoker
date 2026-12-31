@@ -1,6 +1,7 @@
 @import './seats.css';
 @import './panels.css';
 @import './responsive.css';
+@import './hex.css';
 
 :root{font:15px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
   color:#f6f8ff;--gold:#ffcf73;--muted:#a6b7cd;color-scheme:dark;font-synthesis:none}
@@ -26,6 +27,24 @@ button:active:not(:disabled),.action:active{transform:scale(.965)}
 .app:before{background:url(/lake.webp) center 44%/100% 112% no-repeat,radial-gradient(ellipse at center,#124959,#071528)}
 .app:after{z-index:-1;background:linear-gradient(180deg,#030f28aa 0%,transparent 25%,#04253c13 60%,#02153075 86%,#020e22dd),
   radial-gradient(ellipse at center,transparent 48%,#030e2740)}
+/* The tile's 1:√3 aspect ratio joins the facets into equilateral triangles. */
+.app.hex:before{
+  background:
+    linear-gradient(#020924d9,transparent 25% 74%,#030722e6),
+    repeating-conic-gradient(from 30deg,#e8fcff0e 0 60deg,#08042b21 0 120deg,transparent 0 180deg) center / 76px 132px,
+    radial-gradient(ellipse at 3% 34%,#0ca9b6,transparent 36%),
+    radial-gradient(ellipse at 99% 65%,#a92d91,transparent 35%),
+    radial-gradient(ellipse at 75% 4%,#6a41d4,transparent 40%),
+    radial-gradient(ellipse at 27% 90%,#3049b4,transparent 40%),#071539}
+.app.hex:after{inset:0 -8%;background:
+  radial-gradient(ellipse at 22% 135%,transparent 59%,#9afffc44 62%,transparent 62.3%,#35e9ff26 64%,transparent 71%),
+  radial-gradient(ellipse at 90% -40%,transparent 62%,#d0a1ff36 68%,#fff3cf66 68.2%,transparent 68.4%,#ff88e625 70%,transparent 75%),
+  linear-gradient(115deg,transparent 12%,#09fff82b 23%,transparent 38% 68%,#ff82df36 85%,transparent)}
+.app.hex:not(.no-motion):after{animation:aurora 9s ease-in-out infinite alternate}
+@keyframes aurora{from{transform:translateX(-6%)}to{transform:translateX(6%)}}
+.app.hex .rail{background:linear-gradient(135deg,#abfdff,#326591 16%,#2d295e 45%,#cc8aff 72%,#202451 88%,#5cceeb)}
+.app.hex .felt{background:radial-gradient(ellipse at 42% 40%,#186177,#1c436d 55%,#262455 92%)}
+.hex .street strong{color:#acfaff}
 header,footer,nav,.brand,.connection,.info,.info span,.tools,.decisions,.lobby-actions{display:flex;align-items:center}
 header,footer{position:relative;z-index:5;padding:0 var(--pad);justify-content:space-between;user-select:none}
 header{border-bottom:1px solid #b3deff1c;background:#0714279c;box-shadow:0 6px 28px #0110291a}

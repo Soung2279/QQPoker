@@ -10,9 +10,11 @@ import Entry from './Entry.vue'
 import Avatar from './Avatar.vue'
 import FramePicker from './FramePicker.vue'
 import GroupChat from './GroupChat.vue'
+import HexBallot from './HexBallot.vue'
+import HexIntro from './HexIntro.vue'
 import {
   connect, rejoin, loginError, table as t, status, toast, notify, rounds, send, sound, effect, motion,
-  mine, ownQQ, people, ranking, avatarStyle, fmt, signed, averageScore, independent, changeAccount, chat, listening, remote, invitation, reaction
+  mine, ownQQ, people, ranking, avatarStyle, fmt, signed, averageScore, independent, changeAccount, chat, listening, remote, invitation, reaction, seconds, redraw, choosing
 } from './game'
 
 const panel = ref('')
@@ -25,11 +27,12 @@ const name = ref('')
 const avatar = ref(0)
 const expanded = ref(0)
 const bots = computed(()=>people.value.filter(p=>p.bot))
-const playing = computed(()=>t.value?.phase==='play'||t.value?.phase==='result')
+const opening = computed(()=>t.value?.phase==='opening')
+const playing = computed(()=>opening.value||t.value?.phase==='play'||t.value?.phase==='result')
 const full = computed(()=>!t.value?.seats.includes(null))
-const canAdd = computed(()=>!full.value && mine.value)
+const canAdd = computed(()=>!full.value && mine.value && !t.value?.hexActive)
 const chatOpen = ref(false)
-const showChat = computed(()=>!!t.value?.me.member && playing.value && !!chat.value.length)
+const showChat = computed(()=>!!t.value?.me.member && playing.value && !opening.value && !!chat.value.length)
 const chatTitle = computed(()=>showChat.value?(chatOpen.value?'收起群聊':'展开群聊'):listening.value?'等待群消息':'群聊暂未连接，可继续游戏')
 watch(showChat, visible=>{ if(!visible) chatOpen.value = false })
 watch(status, value=>{ if(value==='removed') panel.value='' })
@@ -99,6 +102,7 @@ function addBot(){
 const clock = (time:number)=>new Date(time*1000).toLocaleTimeString('zh-CN',{hour12:false})
 const when = (d:string)=>new Date(d).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
 watch(()=>t.value?.phase, phase=>{
+  if (t.value?.hexVote || phase==='intro' || phase==='opening') open('')
   if (phase==='result'&&!t.value?.watchOnly&&['history','ranking'].includes(panel.value)) send(panel.value)
 })
 watch(()=>t.value?.settlementVersion, ()=>{
@@ -120,9 +124,9 @@ onMounted(()=>{
 </script>
 
 <template>
-  <main class="app" :class="{'no-motion':!motion, playing}">
+  <main class="app" :class="{'no-motion':!motion, playing, hex:t?.hexActive || t?.hexVote?.outcome==='passed'}">
     <Entry v-if="status==='entry'"/>
-    <header v-if="t">
+    <header v-if="t" :inert="opening">
       <div class="brand"><img src="/mark.svg" alt=""/><strong>QQ<span>Poker</span></strong></div>
       <div class="connection" :class="{warn:status!=='online'}"><i/>{{status==='online'?'已连接':'连接中'}}</div>
       <div v-if="t" class="info">
@@ -152,11 +156,20 @@ onMounted(()=>{
     </div>
     <GroupChat v-if="showChat" v-model:expanded="chatOpen"/>
     <footer v-if="t">
-      <button class="feed" :disabled="t.watchOnly" @click="open('events')" aria-label="牌桌动态">
+      <button class="feed" :disabled="t.watchOnly || opening" @click="open('events')" aria-label="牌桌动态">
         <Activity/><strong>牌桌动态</strong><span class="divider"></span>
         <span class="last">{{board?.resolving?'正在摊牌…':t.events.at(-1)?.text||'等待开局'}}</span><ChevronRight v-if="!t.watchOnly" :size="16"/>
       </button>
-      <div v-if="board?.resolving" class="turn-message">正在结算…</div>
+      <div class="decisions" v-if="opening">
+        <template v-if="mine?.redraw==='pending'">
+          <span class="turn-message">刷新两张或保留 · {{seconds}}s</span>
+          <button class="secondary" :disabled="choosing || !seconds" @click="redraw(false)">保留手牌</button>
+        </template>
+        <span class="turn-message" v-else-if="t.paused">牌桌暂停</span>
+        <span class="turn-message" v-else-if="t.hex?.id==='refresh'">{{mine?.redraw==='used'?'已刷新':mine?.redraw==='kept'?'已保留':'等待换牌'}} · {{seconds}}s</span>
+        <span class="turn-message" v-else>即将开始下注 · {{seconds}}s</span>
+      </div>
+      <div v-else-if="board?.resolving" class="turn-message">正在结算…</div>
       <Actions v-else-if="playing"/>
       <div class="tools" v-else-if="!t.watchOnly && !mine?.away">
         <button @click="open('guide')"><BookOpen/>牌型说明</button>
@@ -225,7 +238,7 @@ onMounted(()=>{
               <div class="row"><span>游戏音效</span><button class="toggle" :class="{on:sound}" @click="toggleSound" aria-label="游戏音效" role="switch" :aria-checked="sound"/></div>
               <div class="row"><span>牌桌动画</span><button class="toggle" :class="{on:motion}" @click="toggleMotion" aria-label="牌桌动画" role="switch" :aria-checked="motion"/></div>
               <button v-if="!mine?.away" class="row full" @click="open('invite')"><UserPlus/>邀请入桌<ChevronRight/></button>
-              <button v-if="!mine?.away" class="row full" @click="open('bots')"><Bot/>管理陪练<ChevronRight/></button>
+              <button v-if="!mine?.away && !t.hexActive" class="row full" @click="open('bots')"><Bot/>管理陪练<ChevronRight/></button>
               <button class="row full" @click="open('guide')"><BookOpen/>牌型说明<ChevronRight/></button>
               <button v-if="mine?.away || (mine?.active && !mine.leaving && t.me.stack>0)" class="row full away-option"
                 @click="send(mine.away?'resume':'away'); open('')"><Coffee/>
@@ -250,21 +263,24 @@ onMounted(()=>{
               <div class="blank" v-if="!rounds.length"><History/>还没有完成的牌局</div>
               <div v-for="r in rounds" :key="r.hand" class="round">
                 <button class="row full" @click="expanded=expanded===r.hand?0:r.hand">
-                  <span>第 {{r.hand}} 手</span><div class="tiny"><Card v-for="c in r.mine" :key="c" :code="c"/></div>
+                  <span>第 {{r.hand}} 手<small v-if="r.hex" class="hex-history">{{r.hex.title}}</small></span><div class="tiny"><Card v-for="(c,k) in r.mine" :key="k" :code="c"/></div>
                   <time>{{when(r.date)}}</time><b :class="r.delta>=0?'plus':'minus'">{{signed(r.delta)}}</b><ChevronDown :size="16"/>
                 </button>
                 <div class="details" v-if="expanded===r.hand">
                   <div class="tiny" v-if="r.board.length"><Card v-for="c in r.board" :key="c" :code="c"/></div>
                   <div class="row" v-for="p in r.results" :key="p.id">{{p.name}}
-                    <div class="tiny"><Card v-for="c in p.cards" :key="c" :code="c"/></div>
-                    {{p.rank}}<b class="push">{{signed(p.delta)}}</b>
+                    <div class="tiny"><Card v-for="(c,k) in p.cards" :key="k" :code="c"/></div>
+                    {{p.rank}}<b class="push">{{signed(p.delta)}}
+                      <small v-if="p.bonus" class="hex-history">含加成 {{signed(p.bonus)}}</small>
+                      <small v-if="p.refund" class="hex-history">另返 {{signed(p.refund)}}</small>
+                    </b>
                   </div>
                   <div class="detail-log" v-for="(line,j) in r.log" :key="j">{{ line }}</div>
                 </div>
               </div>
             </template>
             <template v-else-if="panel==='guide'">
-              <p class="hint">从强到弱排列。用两张底牌与五张公共牌中的任意五张组成最强牌型。</p>
+              <p class="hint">从强到弱排列。用两张底牌与公共牌中的任意五张组成最强牌型。</p>
               <div v-for="([label,cards],i) in guide" :key="label" class="row">
                 <small>{{i+1}}</small><b>{{label}}</b>
                 <div class="tiny push"><Card v-for="c in cards.split(' ')" :key="c" :code="c"/></div>
@@ -287,6 +303,8 @@ onMounted(()=>{
       </div>
       <div class="reconnect" v-else><RefreshCw class="spin"/>{{t?'正在恢复连接…':'正在连接牌桌…'}}</div>
     </div>
+    <HexBallot v-if="t?.hexVote && status==='online'" :key="t.hexVote.id" :vote="t.hexVote" :hand="t.hand+1"/>
+    <HexIntro v-if="t?.phase==='intro' && t.hex && status==='online'" :hex="t.hex"/>
     <Transition name="veil"><div v-if="toast" role="status" class="toast">{{toast}}</div></Transition>
   </main>
 </template>

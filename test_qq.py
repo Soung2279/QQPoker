@@ -14,7 +14,7 @@ from astrbot_plugin_qqpoker.bridge import GROUP, GroupBridge
 from astrbot_plugin_qqpoker.messages import plain_text
 from server import make_app
 from share import CF, LHR, current_origin
-from test_game import read_until
+from test_game import read_until, reject_on_socket, start_standard
 
 
 class OneBot:
@@ -150,6 +150,7 @@ class GroupTest(unittest.TestCase):
         guest.receive_json()
         guest.receive_json()
         self.run_async(setattr, self.app.state.table, "deadline", 1)
+        reject_on_socket(player)
         hand = read_until(player, lambda m: m.get("phase") == "play")
         with patch.object(self.bot, "call_action", side_effect=ConnectionError):
             self.assertTrue(self.client.get("/api/status").json()["astrbot"])
@@ -176,7 +177,7 @@ class GroupTest(unittest.TestCase):
                 deck.extend(top + tail)
 
             with patch("pokerkit.state.shuffle", stack):
-                table.start()
+                start_standard(table)
             while table.hand.actor:
                 table.act("call")
 
@@ -218,6 +219,7 @@ class GroupTest(unittest.TestCase):
         b.receive_json()
         t = self.app.state.table
         self.run_async(setattr, t, "deadline", 1)
+        reject_on_socket(a)
         first = read_until(a, lambda m: m.get("phase") == "play")
         self.run_async(eventually, lambda: self.bridge.listening)
         self.run_async(self.bot.send_event, GROUP, 1, "欢迎观战")
@@ -241,6 +243,7 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(result["me"]["score"], 0)
         self.assertTrue(result["watchOnly"])
         self.run_async(setattr, t, "deadline", 1)
+        reject_on_socket(late)
         joined = read_until(late, lambda m: m.get("hand")==2)
         seat = next(s for s in joined["seats"] if s and s["id"]==joined["me"]["id"])
         self.assertTrue(seat["active"])
@@ -248,7 +251,8 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(len(seat["cards"]), 2)
         self.assertNotIn("?", seat["cards"])
         late.send_json(dict(type="reaction", target=target, item="egg"))
-        self.assertEqual(late.receive_json()["type"], "reaction")
+        reaction = read_until(late, lambda m: m["type"] != "chatStatus")
+        self.assertEqual((reaction["type"], reaction["item"]), ("reaction", "egg"))
 
     def check_invitation(self, host):
         origin = "https://" + host
@@ -313,6 +317,7 @@ class GroupTest(unittest.TestCase):
         b.receive_json()
         self.assertEqual(b.receive_json()["phase"], "starting")
         self.assertFalse(self.bot.handlers)
+        reject_on_socket(a)
         first = read_until(a, lambda m: m.get("phase") == "play")
         self.run_async(eventually, lambda: self.bridge.listening)
         self.assertEqual(len(self.bot.handlers), 1)

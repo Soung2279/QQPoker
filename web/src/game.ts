@@ -17,12 +17,24 @@ export interface Seat extends Player {
   active: boolean; offline: boolean; away: boolean; leaving: boolean; cards?: string[]; bet?: number
   folded?: boolean; dealer?: boolean; action?: string; delta?: number; rank?: string; best?: string[]
   tier?: Tier | null
+  redraw?: 'pending'|'kept'|'used'; hexIndex?: number; original?: string[]
+  refund?: {version:number; amount:number}
+}
+export interface Hex {
+  id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'
+  title: string; description: string
+  flopIndex?: number; flopCard?: string; remaining?: number
 }
 export interface Round {
   hand: number; board: string[]; mine: string[]; log: string[]; delta: number; date: string
-  results: {id: number; name: string; cards: string[]; rank: string; delta: number}[]
+  hex?: Pick<Hex,'id'|'title'>
+  results: {id: number; name: string; cards: string[]; rank: string; delta: number; bonus?:number; refund?:number}[]
 }
 export interface EventRow { id: number; text: string; kind: string; time: number }
+export interface HexVote {
+  id: string; solo: boolean; voters: {id:number; agree:boolean|null}[]
+  outcome: 'passed'|'veto'|'timeout'|null; veto: string|null
+}
 export interface Snapshot {
   ownedFrames?: Frame[]
   framePrices?: Record<Exclude<Frame, 'base'>, number>
@@ -32,7 +44,8 @@ export interface Snapshot {
   watchOnly: boolean; paused: boolean; canRefill: boolean
   refillsLeft: number|null
   tipLimit: number; tipBusy: boolean; tip: {target:number;token:string;expires:number}|null
-  actor: number|null; phase: 'idle'|'play'|'starting'|'result'; street: string
+  actor: number|null; phase: 'idle'|'play'|'starting'|'voting'|'reveal'|'intro'|'opening'|'result'; street: string
+  hexVote: HexVote|null; hexActive: boolean; hex: Hex|null
   legal: null|{call: number; min: number|null; max: number|null; matched: number; fold: boolean}
   board: string[]; pot: number; events: EventRow[]; blinds: number[]; deadline: number; now: number
   awards: {id: number; pool: number; amount: number}[]; reactionReadyAt: number
@@ -111,8 +124,20 @@ export function notify(text: string) {
   timer = window.setTimeout(() => toast.value = '', 2500)
 }
 export function send(type: string, data: object = {}) {
+  if (table.value && !['hello','sync'].includes(type)) {
+    const {phase,hexVote} = table.value
+    if (phase==='intro' || (hexVote && type!=='hexVote') || (phase==='opening' && type!=='redraw')) return
+  }
   if (ws?.readyState !== 1) { notify('正在连接牌桌…'); return }
   ws.send(JSON.stringify({type, ...data}))
+}
+export const choosing = ref(false)
+export function redraw(refresh:boolean) {
+  if (!choosing.value && status.value==='online' && table.value?.phase==='opening'
+      && mine.value?.redraw==='pending' && seconds.value) {
+    choosing.value = true
+    send('redraw',{hand:table.value.hand,refresh})
+  }
 }
 function clearTable() {
   table.value = undefined
@@ -165,6 +190,7 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
       status.value = 'entry'
     }
     if (msg.type === 'welcome') {
+      choosing.value = false
       session.setItem(key, msg.token)
       ownQQ.value = msg.qq || ''
       if (!msg.member) session.setItem(guestKey, msg.token)
@@ -177,7 +203,8 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
       now.value = msg.now
       reactionReadyAt.value = msg.reactionReadyAt || 0
       table.value = msg
-      if (!msg.me.member || msg.phase==='idle' || msg.phase==='starting') {
+      if (msg.phase!=='opening' || mine.value?.redraw!=='pending') choosing.value = false
+      if (!msg.me.member || !['opening','play','result'].includes(msg.phase)) {
         chat.value = []
         listening.value = false
       }
@@ -190,7 +217,10 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
     }
     if (msg.type === 'ranking') ranking.value = msg.items
     if (msg.type === 'history') rounds.value = msg.items
-    if (msg.type === 'error') notify(msg.message)
+    if (msg.type === 'error') {
+      choosing.value = false
+      notify(msg.message)
+    }
   }
   socket.onclose = e => {
     if (socket !== ws || status.value==='entry') return

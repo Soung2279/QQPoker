@@ -15,6 +15,30 @@ from store import Store
 from table import RejoinRequired, Table
 
 
+def reject_hex(table):
+    voter = table.online[table.vote.voters[0]]
+    table.command(voter, dict(type="hexVote", voteId=table.vote.id, agree=False))
+    table.deadline = 1
+    table.tick()
+
+
+def start_standard(table):
+    table.start()
+    if table.vote:
+        reject_hex(table)
+
+
+def finish_standard(table):
+    table.finish()
+    if table.vote:
+        reject_hex(table)
+
+
+def reject_on_socket(ws):
+    poll = read_until(ws, lambda s: s.get("phase") == "voting")
+    ws.send_json(dict(type="hexVote", voteId=poll["hexVote"]["id"], agree=False))
+
+
 class TableTest(unittest.TestCase):
     def setUp(self):
         self.store = Store(Path(":memory:"))
@@ -24,6 +48,121 @@ class TableTest(unittest.TestCase):
     def add(self):
         p, _ = self.store.login(None)
         return self.table.connect(p)
+
+    def test_hex_vote_blocks_actions_and_clears_all_bots_before_deal(self):
+        t = self.table
+        a, b = self.add(), self.add()
+        for _ in range(3):
+            t.command(a, dict(type="addBot"))
+        t.command(a, dict(type="tipStart", target=b.id))
+        t.deadline = 1
+        t.tick()
+        first = t.view(a)
+        self.assertEqual((first["phase"], first["pot"], first["hand"], first["tip"]), ("voting", 0, 0, None))
+        self.assertEqual(first["hexVote"], t.view(b)["hexVote"])
+        self.assertEqual([v["id"] for v in first["hexVote"]["voters"]], [a.id, b.id])
+        vote = dict(type="hexVote", voteId=first["hexVote"]["id"], agree=True)
+        late = self.add()
+        self.assertTrue(t.view(late)["watchOnly"])
+        with self.assertRaises(ValueError):
+            t.command(late, vote)
+        for kind in ("history", "ranking", "addBot", "leave", "edit", "away", "move", "refill"):
+            with self.assertRaisesRegex(ValueError, "仅可投票"):
+                t.command(a, dict(type=kind))
+        with self.assertRaisesRegex(ValueError, "仅可投票"):
+            t.react(a, dict(item="egg", target=b.id))
+        with self.assertRaises(ValueError):
+            t.command(a, vote | dict(agree=1))
+        t.command(a, vote)
+        self.assertTrue(t.view(b)["hexVote"]["voters"][0]["agree"])
+        t.disconnect(a)
+        t.connect(a)
+        with self.assertRaises(ValueError):
+            t.command(a, vote | dict(agree=False))
+        t.command(b, vote)
+        self.assertEqual(t.view(a)["hexVote"]["outcome"], "passed")
+        self.assertFalse(any(p.bot for p in t.people()))
+        self.assertIsNone(t.hand)
+        self.assertEqual((a.stack, b.stack, t.dealer), (1000, 1000, -1))
+        t.deadline = 1
+        t.tick()
+        self.assertEqual(t.view(a)["phase"], "intro")
+        self.assertIsNone(t.hand)
+        self.assertEqual((a.stack, b.stack, t.dealer), (1000, 1000, -1))
+        t.deadline = 1
+        t.tick()
+        self.assertEqual(t.view(a)["phase"], "opening")
+        t.deadline = 1
+        t.tick()
+        self.assertCountEqual(t.hand.players, [a, b])
+        self.assertIs(t.hand.dealer, a)
+        self.assertTrue(t.view(late)["hexActive"])
+        with self.assertRaises(ValueError):
+            t.command(b, dict(type="addBot"))
+        t.act("fold")
+        self.assertTrue(t.view(a)["hexActive"])
+        t.finish()
+        self.assertFalse(t.view(a)["hexActive"])
+        self.assertIn(late.id, t.vote.voters)
+        with self.assertRaises(ValueError):
+            t.command(a, vote)
+        t.command(late, vote | dict(voteId=t.vote.id, agree=False))
+        self.assertEqual(t.view(b)["hexVote"]["veto"], late.name)
+        t.deadline = 1
+        t.tick()
+        self.assertFalse(t.hex_active)
+        self.assertIn(late, t.hand.players)
+
+    def test_vote_excludes_managed_broke_and_queued_and_times_out_to_standard(self):
+        t = self.table
+        a, b, c, d = [self.add() for _ in range(4)]
+        d.stack = 0
+        start_standard(t)
+        t.command(b, dict(type="away"))
+        t.disconnect(c)
+        while t.hand.actor:
+            t.act("fold")
+        for _ in range(6):
+            t.command(a, dict(type="addBot"))
+        t.finish()
+        late = self.add()
+        self.assertIn(late, t.queue)
+        self.assertEqual(t.vote.voters, [a.id])
+        for p in (b, c, d, late):
+            with self.assertRaises(ValueError):
+                t.command(p, dict(type="hexVote", voteId=t.vote.id, agree=True))
+        t.deadline = 1
+        with self.assertRaises(ValueError):
+            t.command(a, dict(type="hexVote", voteId=t.vote.id, agree=True))
+        t.tick()
+        self.assertEqual((t.vote.outcome, t.vote.veto), ("timeout", None))
+        t.deadline = 1
+        t.tick()
+        self.assertFalse(t.hex_active)
+        self.assertEqual(sum(p.bot for p in t.hand.players), 6)
+        self.assertIn(b, t.hand.players)
+        self.assertIn(c, t.hand.players)
+        self.assertNotIn(late, t.hand.players)
+
+    def test_solo_approval_and_disconnect_do_not_create_empty_hands(self):
+        t = self.table
+        a = self.add()
+        t.command(a, dict(type="addBot"))
+        t.start()
+        spectator = self.add()
+        self.assertTrue(t.view(a)["hexVote"]["solo"])
+        self.assertTrue(t.view(spectator)["watchOnly"])
+        t.disconnect(spectator)
+        t.leave(spectator)
+        t.command(a, dict(type="hexVote", voteId=t.vote.id, agree=True))
+        t.deadline = 1
+        t.tick()
+        self.assertEqual((t.people(), t.number, t.view(a)["phase"]), ([a], 0, "idle"))
+        b = self.add()
+        t.start()
+        t.disconnect(b)
+        self.assertEqual(t.view(a)["phase"], "idle")
+        self.assertIsNone(t.vote)
 
     def test_frame_redemption_is_permanent_and_charged_once(self):
         t = self.table
@@ -131,6 +270,8 @@ class TableTest(unittest.TestCase):
             self.assertEqual((live.stack, live.diamonds), (5000, 2))
             clock.return_value += 3
             table.tick()
+            self.assertIsNotNone(table.vote)
+            reject_hex(table)
             self.assertIsNotNone(table.hand)
 
     def test_weekly_settlement_waits_for_active_hand(self):
@@ -139,7 +280,7 @@ class TableTest(unittest.TestCase):
         with self.store.db as db:
             db.execute("UPDATE players SET stack=10000")
         small.stack = big.stack = 10000
-        table.start()
+        start_standard(table)
         with patch("table.time.time", return_value=table.weekly_due):
             table.deadline = table.weekly_due + 10
             table.tick()
@@ -169,7 +310,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         a, b, c = self.add(), self.add(), self.add()
         a.stack, b.stack, c.stack = 5200, 3800, 900
-        t.start()
+        start_standard(t)
         view = t.view(a)
         self.assertEqual(view["handCap"], 3000)
         self.assertEqual(view["legal"]["max"], 3000)
@@ -195,7 +336,7 @@ class TableTest(unittest.TestCase):
                                         (p.id,)).fetchone()
             self.assertEqual(tuple(row), (min(start, 3000), start + p.score, p.score))
             self.assertEqual(p.stack, row["ending"])
-        t.finish()
+        finish_standard(t)
         self.assertEqual(t.hand.state.starting_stacks,
                          tuple(min(p.stack, 3000) for p in t.hand.players))
 
@@ -205,7 +346,7 @@ class TableTest(unittest.TestCase):
                 t = Table(self.store)
                 a, b = [t.connect(self.store.login(None)[0]) for _ in range(2)]
                 a.stack, b.stack = start, 8000
-                t.start()
+                start_standard(t)
                 t.act("raise", 2500)
                 t.act("call")
                 seat = t.view(b)["seats"][0]
@@ -215,7 +356,7 @@ class TableTest(unittest.TestCase):
                 seat = t.view(a)["seats"][0]
                 self.assertEqual((seat["stack"], seat["available"], seat["handLimit"]),
                                  (start - 2500, limit, limit))
-                t.finish()
+                finish_standard(t)
                 seat = t.view(a)["seats"][0]
                 self.assertEqual((seat["available"], seat["handLimit"]), (limit - 20, limit))
                 t.act("call")
@@ -224,13 +365,13 @@ class TableTest(unittest.TestCase):
     def test_streak_continues_over_reconnect_then_ends_on_loss(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         for count in range(1, 5):
             if t.hand.actor is a:
                 t.act("raise", 40)
             t.act("fold")
             self.assertEqual(t.view(a)["seats"][0]["streak"], count)
-            t.finish()
+            finish_standard(t)
         t.disconnect(a)
         t.connect(a)
         self.assertEqual(t.view(b)["seats"][0]["streak"], 4)
@@ -241,7 +382,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         a, b, c = self.add(), self.add(), self.add()
         a.stack, b.stack, c.stack = 200, 50, 100
-        t.start()
+        start_standard(t)
         h = t.hand
         self.assertEqual(h.actor, a)
         t.act("raise", 200)
@@ -255,14 +396,14 @@ class TableTest(unittest.TestCase):
         phh, = self.store.db.execute("SELECT private_phh FROM hands").fetchone()
         self.assertEqual(list(HandHistory.loads(phh))[-1].stacks, h.state.stacks)
         self.assertNotIn("private_phh", self.store.history(a.id)[0])
-        t.finish()
+        finish_standard(t)
         if t.hand:
             self.assertNotEqual(t.hand.dealer, a)
 
     def test_queue_timeout_and_late_join(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         more = [self.add() for _ in range(9)]
         self.assertEqual(t.view(more[-1])["queue"], 1)
         self.assertTrue(all(s.get("cards") in (None, ["?", "?"]) for s in t.view(more[-1])["seats"]))
@@ -274,7 +415,7 @@ class TableTest(unittest.TestCase):
         self.assertEqual(t.view(a)["phase"], "result")
         self.assertEqual(self.store.history(a.id)[0]["delta"], -10)
         self.assertTrue(all(not r["cards"] for r in self.store.history(b.id)[0]["results"]))
-        t.finish()
+        finish_standard(t)
         self.assertEqual(len(t.hand.players), 10)
         self.assertIn(more[-1], t.hand.players)
         while t.hand.actor:
@@ -291,20 +432,20 @@ class TableTest(unittest.TestCase):
             t.command(player, dict(type="addBot"))
         with self.assertRaises(ValueError):
             t.command(player, dict(type="edit", name="玩家", avatar=9))
-        t.start()
+        start_standard(t)
         self.assertEqual(len(t.hand.players), 10)
         newcomer = self.add()
         self.assertEqual(t.queue, [newcomer])
         while t.hand.actor:
             t.act("call")
-        t.finish()
+        finish_standard(t)
         self.assertIn(newcomer, t.hand.players)
         self.assertEqual(len(t.hand.players), 10)
 
     def test_rejected_action_keeps_turn(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         cmd = dict(type="move", hand=1, version=1, move="raise", amount=40)
         with self.assertRaises(ValueError):
             t.command(b, cmd)
@@ -323,7 +464,7 @@ class TableTest(unittest.TestCase):
     def test_auto_folds_across_blinds_then_returns_with_current_cards(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         t.disconnect(b)
         t.offline[b.id] -= 13
         t.act("call")
@@ -334,7 +475,7 @@ class TableTest(unittest.TestCase):
             self.assertTrue(t.tick())
             self.assertIn(b.id, t.hand.folded)
             self.assertEqual((b.stack, b.score, a.score), (1000-loss, -loss, loss))
-            t.finish()
+            finish_standard(t)
             if t.hand.actor is a:
                 t.act("call")
         self.assertEqual(len(self.store.history(b.id)), 3)
@@ -352,7 +493,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         a, b = self.add(), self.add()
         with patch("table.time.time", return_value=100) as clock:
-            t.start()
+            start_standard(t)
             original = t.deadline
             t.disconnect(a)
             self.assertEqual(t.action_deadline(), 112)
@@ -369,7 +510,7 @@ class TableTest(unittest.TestCase):
             self.assertEqual(t.hand.version, 1)
             t.command(a, dict(type="leave"))
             t.act("fold")
-            t.finish()
+            finish_standard(t)
             self.assertIsNone(t.hand)
             self.assertEqual(t.deadline, 0)
             self.assertNotIn(a, t.seats)
@@ -380,7 +521,7 @@ class TableTest(unittest.TestCase):
         player, token = self.store.login_qq("12345678", "群友")
         a = t.connect(player)
         b = self.add()
-        t.start()
+        start_standard(t)
         cards = t.hand.cards[a.id].copy()
         t.act("call")
         t.disconnect(a)
@@ -400,7 +541,7 @@ class TableTest(unittest.TestCase):
     def test_away_does_not_restore_folded_cards_or_change_all_in(self):
         t = self.table
         a, b, c = self.add(), self.add(), self.add()
-        t.start()
+        start_standard(t)
         t.command(a, dict(type="away"))
         self.assertIsNone(t.view(a)["legal"])
         with self.assertRaises(ValueError):
@@ -424,7 +565,7 @@ class TableTest(unittest.TestCase):
     def test_kick_folds_in_order_and_releases_only_after_settlement(self):
         t = self.table
         a, b, c, d = [self.add() for _ in range(4)]
-        t.start()
+        start_standard(t)
         actor = t.hand.actor
         self.assertIs(actor, d)
         t.begin_tip(c, a.id)
@@ -445,7 +586,7 @@ class TableTest(unittest.TestCase):
         self.assertNotIn(a, t.seats)
         self.assertNotIn(d, t.seats)
         self.assertEqual(sum(p.stack for p in (a, b, c, d)), 4000)
-        t.finish()
+        finish_standard(t)
         self.assertEqual(set(p.id for p in t.hand.players), {b.id, c.id})
         with self.assertRaises(RejoinRequired):
             t.connect(a)
@@ -455,7 +596,7 @@ class TableTest(unittest.TestCase):
     def test_kick_all_in_preserves_pot_and_history(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         t.act("raise", 1000)
         t.kick(a)
         t.act("call")
@@ -469,7 +610,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         self.add()
         self.add()
-        t.start()
+        start_standard(t)
         watchers = [self.add() for _ in range(8)]
         first, second = self.add(), self.add()
         t.kick(first)
@@ -484,7 +625,7 @@ class TableTest(unittest.TestCase):
     def test_offline_limit_while_paused_and_manual_return(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         with patch("table.time.time", return_value=100) as clock:
             t.disconnect(a)
             t.disconnect(b)
@@ -500,7 +641,7 @@ class TableTest(unittest.TestCase):
             for p in (a, b):
                 with self.assertRaises(RejoinRequired):
                     t.connect(p)
-            t.finish()
+            finish_standard(t)
             self.assertIsNone(t.hand)
             t.connect(a, manual=True)
             self.assertEqual(t.people(), [a])
@@ -508,7 +649,7 @@ class TableTest(unittest.TestCase):
     def test_offline_limit_spans_hands_resets_on_return_and_excludes_online_away(self):
         t = self.table
         a, b, c = self.add(), self.add(), self.add()
-        t.start()
+        start_standard(t)
         t.command(c, dict(type="away"))
         t.disconnect(b)
         t.offline[b.id] -= 590
@@ -517,7 +658,7 @@ class TableTest(unittest.TestCase):
         t.offline[b.id] -= 20
         t.act("fold")
         t.act("fold")
-        t.finish()
+        finish_standard(t)
         self.assertIn(b, t.hand.players)
         t.offline[b.id] -= 581
         t.tick()
@@ -528,7 +669,7 @@ class TableTest(unittest.TestCase):
     def test_late_reconnect_before_timer_cannot_reclaim_an_expired_turn(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         t.disconnect(a)
         t.offline[a.id] -= 601
         with self.assertRaises(RejoinRequired):
@@ -541,7 +682,7 @@ class TableTest(unittest.TestCase):
     def test_reaction_limits_survive_a_rejoin(self):
         t = self.table
         a, b = self.add(), self.add()
-        t.start()
+        start_standard(t)
         data = dict(target=b.id, item="egg")
         for invalid in (dict(data, target=a.id), dict(data, target=33),
                         dict(data, target=float(b.id)), dict(data, item="other")):
@@ -638,7 +779,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         player, token = self.store.login(None)
         a, b = t.connect(player), self.add()
-        t.start()
+        start_standard(t)
         before = t.view(a)
         t.command(a, dict(type="tipStart", target=b.id))
         t.react(a, dict(item="tip", target=b.id, amount=1750, token=t.view(a)["tip"]["token"]))
@@ -657,7 +798,7 @@ class TableTest(unittest.TestCase):
         t = self.table
         a, b, c = self.add(), self.add(), self.add()
         self.store.tip(c, a, 1000)
-        t.start()
+        start_standard(t)
         self.assertTrue(t.watching(c))
         t.react(c, dict(target=c.id, item="beg"))
         with self.assertRaises(ValueError):
@@ -667,7 +808,7 @@ class TableTest(unittest.TestCase):
         self.assertEqual(c.stack, 1000)
         self.assertNotIn(c, t.hand.players)
         t.act("fold")
-        t.finish()
+        finish_standard(t)
         self.assertIn(c, t.hand.players)
 
     def test_tip_rolls_back_if_recipient_balance_changed(self):
@@ -712,7 +853,7 @@ class LocalAdminTest(unittest.TestCase):
                 ws.receive_json()
                 ws.send_json(dict(type="addBot"))
                 ws.receive_json()
-                client.portal.call(app.state.table.start)
+                client.portal.call(start_standard, app.state.table)
                 data = client.get("/admin/players").json()
                 self.assertEqual(data["hand"], 1)
                 body = dict(instance=data["instance"], version=data["version"])
@@ -843,6 +984,7 @@ class WebSocketTest(unittest.TestCase):
                     me = a.receive_json()["me"]["id"]
                     b.send_json(dict(type="hello"))
                     b.receive_json()
+                    reject_on_socket(a)
                     first = read_until(a, lambda s: s["phase"] == "play")
                     other = read_until(b, lambda s: s["phase"] == "play")
                     own = first["seats"][0]["cards"]
