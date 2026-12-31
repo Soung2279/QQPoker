@@ -1,3 +1,6 @@
+@media (max-width:1260px){
+  .app .info:has(.mode-vote) .number{display:none}
+}
 @media (max-width:1110px){
   .app header nav button span,.app .connection,.app nav .divider{display:none}
   .app .poker-table{width:79vw}
@@ -6,6 +9,7 @@
 }
 @media (max-width:900px){
   .app .info span{padding:0 12px}
+  .app nav{gap:17px}
   .playing footer .feed .last,.playing footer .feed .divider{display:none}
   .app .poker-table{width:81vw}
   .player-info strong>span{max-width:4em}
@@ -16,8 +20,8 @@
   .app .brand{gap:6px}
   .app .brand img{width:33px;height:33px}
   .app .brand strong{font-size:21px}
-  .app nav{gap:17px}
-  .app .info{top:calc(100% + 11px);z-index:1}
+  .app .info{top:calc(100% + 4px);height:32px;z-index:1}
+  .app .mode-vote{height:31px;min-width:112px;font-size:12px;gap:5px;padding:0 8px}
   .app .info b{font-size:14px}
   .app .info span{font-size:13px;gap:7px}
   .app .arena{padding-top:33px}
@@ -105,6 +109,7 @@
   .app .s1 .pocket,.app .s9 .pocket,.app .s2 .pocket,.app .s8 .pocket{--py:-26px}
 }
 @media(max-width:375px){
+  .app .info span{padding:0 8px;gap:5px}
   .app .scroll{padding:12px 14px 20px}
   .app .tools{gap:11px}
   .app .tools button svg{display:none}

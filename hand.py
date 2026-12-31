@@ -3,6 +3,7 @@
 import random
 import sqlite3
 import warnings
+from typing import NamedTuple
 
 import pokerkit as pk
 
@@ -16,19 +17,49 @@ GAME = pk.NoLimitTexasHoldem(tuple(pk.Automation), False, 0, BLINDS, BLINDS[1],
                             mode=pk.Mode.CASH_GAME)
 STREETS = ("翻牌前", "翻牌", "转牌", "河牌")
 
+
+class HexRule(NamedTuple):
+    title: str
+    description: str
+    details: tuple[str, ...]
+
+
 HEX_POOL = {
-    "basic": ("回归基本功", "翻牌只开 1 张，转牌和河牌各开 1 张。用两张手牌和三张公共牌比大小。"),
-    "refresh": ("终极刷新", "首次行动前有一次机会同时换掉两张手牌。10 秒内未选择则保留原牌。"),
-    "prism": ("质变：棱彩阶", "每人随机一张手牌换成 J、Q、K 或 A。新牌来自额外牌池，可能与其他牌完全相同。"),
-    "mage": ("大法师", "除盲注外，每次投入筹码有 50% 概率返还本次投入的 15%～30%。返还不计分。"),
-    "lone": ("孤勇者", "比牌人数越少，底池加成越高。2 人比牌翻倍，10 人无加成。弃牌独赢不加成。"),
-    "blade": ("亮出你的剑", "提前翻开前三张公共牌中的一张，再随机亮出每人一张手牌，全桌可见。"),
+    "basic": HexRule("回归基本功", "翻牌只开 1 张，转牌和河牌各开 1 张。用两张手牌和三张公共牌比大小。", (
+        "前三张公共牌随机保留一张作为翻牌，另外两张移出本手。转牌和河牌各开一张。",
+        "仍有四轮下注。摊牌时只有五张牌可用，必须用上自己的两张手牌和全部三张公共牌。",
+    )),
+    "refresh": HexRule("终极刷新", "首次行动前有一次机会同时换掉两张手牌。10 秒内未选择则保留原牌。", (
+        "下盲注后有 10 秒做决定。点「刷新」同时换掉两张手牌，每人限一次，不能只换一张。",
+        "新牌从剩余牌堆抽取，不会抽到已发的手牌、换掉的旧牌或预留的五张公共牌。",
+        "点「保留手牌」或超时就保留原牌。所有人选定后开始下注。",
+    )),
+    "prism": HexRule("质变：棱彩阶", "每人随机一张手牌换成 J、Q、K 或 A。新牌来自额外牌池，可能与其他牌完全相同。", (
+        "每人随机一张手牌自动换成随机花色的 J、Q、K 或 A。原来的 A 也可能换成 J。",
+        "新牌来自独立牌池，允许重复。例如，两张红桃 A 可以组成一对，也可以一起用于同花。",
+        "仍按常规牌型取最强的五张。五张同点数不会组成新牌型，按四条配最佳踢脚牌比较。",
+    )),
+    "mage": HexRule("大法师", "除盲注外，每次投入筹码有 50% 概率返还本次投入的 15%～30%。返还不计分。", (
+        "下注、跟注、加注和全下时各有 50% 概率返还本次新增投入的 15%～30%，向下取整。盲注和过牌不触发。",
+        "例如，已下注 100，再加到 300，只按新增的 200 计算，触发时返还 30～60。",
+        "返还直接记入账户，不减少底池，不计入得分，也不增加本手可用筹码。",
+    )),
+    "lone": HexRule("孤勇者", "比牌人数越少，底池加成越高。2 人比牌翻倍，10 人无加成。弃牌独赢不加成。", (
+        "按摊牌时未弃牌的人数计算，包含全下玩家。两人加成 100%，每多一人减少 12.5 个百分点。",
+        "例如，三人比牌时底池加成 87.5%，800 筹码变成 1,500。十人比牌或其他人都弃牌时没有加成。",
+        "主池和各边池分别计算加成，向下取整后再分给各池赢家。加成计入得分。",
+    )),
+    "blade": HexRule("亮出你的剑", "提前翻开前三张公共牌中的一张，再随机亮出每人一张手牌，全桌可见。", (
+        "首次下注前，随机公开前三张公共牌中的一张，以及每位玩家的一张手牌。彩边标出的牌全桌都能看到。",
+        "预亮不跳过翻牌前的下注。正式翻牌时，已公开的牌留在原位，只再翻开另外两张。",
+        "另一张手牌仍按普通德州规则保密，转牌和河牌照常发放。",
+    )),
 }
 
 
 def hex_info(kind):
-    title, description = HEX_POOL[kind]
-    return dict(id=kind, title=title, description=description)
+    rule = HEX_POOL[kind]
+    return dict(id=kind, title=rule.title, description=rule.description, details=list(rule.details))
 
 
 def hand_limit(balance):
@@ -83,7 +114,7 @@ class Hand:
             self.cards = {p.id: [] for p in players}
         self.folded = set()
         self.actions = {}
-        self.log = [f"海克斯 · {HEX_POOL[hex_id][0]}"] if hex_id else []
+        self.log = [f"海克斯 · {HEX_POOL[hex_id].title}"] if hex_id else []
         self.version = 1
         self.summary = None
         self.best = {}
@@ -251,7 +282,7 @@ class Hand:
         summary = dict(hand=self.number, board=self.board, results=results, awards=awards,
                        log=self.log, dealer=self.dealer.id, small_blind=BLINDS[0])
         if self.hex_id:
-            summary["hex"] = dict(id=self.hex_id, title=HEX_POOL[self.hex_id][0])
+            summary["hex"] = dict(id=self.hex_id, title=HEX_POOL[self.hex_id].title)
         phh = self.deck.phh() if self.deck else pk.HandHistory.from_game_state(GAME, s).dumps()
         store.save(summary, phh, self.cards)
         self.summary = summary

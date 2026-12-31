@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { gsap } from 'gsap'
 import { Bot, Plus, UserPlus, Armchair, Trophy, Coins, Crown, Gem, SmilePlus, RefreshCw } from 'lucide-vue-next'
-import { choosing, effect, fmt, mine, motion, notify, people, redraw, seconds, send, signed, type Seat, type Snapshot, type Tier } from './game'
+import { choosing, effect, fmt, mine, motion, people, redraw, seconds, send, signed, type Seat, type Snapshot, type Tier } from './game'
 import { deal, boardCards, showdown } from './deal'
 import Avatar from './Avatar.vue'
 import DealCard from './DealCard.vue'
@@ -14,6 +14,7 @@ import VictoryFx from './VictoryFx.vue'
 import LakeFx from './LakeFx.vue'
 import TurnRing from './TurnRing.vue'
 import StackText from './StackText.vue'
+import HexBadge from './HexBadge.vue'
 
 const props = defineProps<{ t:Snapshot }>()
 const emit = defineEmits<{open:[name:string]}>()
@@ -184,7 +185,6 @@ function fold(el:Element, done:()=>void) {
     <div class="rail">
       <div v-if="lone" class="lone-aura" :style="{'--heat':lone.bonus}" aria-hidden="true"/>
       <div class="felt"><div class="line"></div></div>
-      <div v-if="motion" class="rim-lights" aria-hidden="true"><i/><i/></div>
     </div>
     <div class="table-center" v-if="t.phase==='idle'||t.phase==='starting'">
       <Splash/>
@@ -203,7 +203,7 @@ function fold(el:Element, done:()=>void) {
         <RefillAction/>
       </template>
       <template v-else-if="t.phase==='starting'">
-        <h1>即将投票 <em>{{seconds}}</em></h1>
+        <h1>即将开局 <em>{{seconds}}</em></h1>
         <p>{{people.length}} 人在座 · 盲注 {{t.blinds.join(' / ')}}</p>
       </template>
       <template v-else-if="!mine">
@@ -215,7 +215,7 @@ function fold(el:Element, done:()=>void) {
         <p>再来 1 人即可自动开局</p>
         <div class="lobby-actions">
           <button class="primary" @click="emit('open','invite')"><UserPlus/>邀请好友</button>
-          <button class="secondary" @click="send('addBot')"><Bot/>添加陪练</button>
+          <button v-if="!t.hexActive" class="secondary" @click="send('addBot')"><Bot/>添加陪练</button>
         </div>
       </template>
     </div>
@@ -242,16 +242,15 @@ function fold(el:Element, done:()=>void) {
         </div>
       </div>
       <div class="street">
-        <template v-if="t.hex">
-          <button class="hex-name" :title="t.hex.description" :disabled="opening" @click="notify(t.hex.description)">{{t.hex.title}}</button> ·
-        </template>
-        {{opening?(t.hex?.id==='refresh'?'换牌中':'发牌中'):t.street}}<span v-if="tag && !opening" class="street-tag"> · {{tag}}<template v-if="t.phase==='result'"> {{ seconds }}s</template></span>
+        <HexBadge v-if="t.hex" :key="t.hand" :hex="t.hex"/>
+        <span>{{opening?(t.hex?.id==='refresh'?'换牌中':'发牌中'):t.street}}</span>
+        <span v-if="tag && !opening" class="street-tag"> · {{tag}}<template v-if="t.phase==='result'"> {{ seconds }}s</template></span>
       </div>
     </div>
     <div v-for="(p,i) in ordered" :key="i" :data-player="p?.id" :data-win="p?.tier"
       :class="['seat',`s${i}`,{hero: p?.id===t.me.id, other:p?.id!==t.me.id,
         acting:!t.paused&&p?.id===t.actor, winner:p&&winnerIds.has(p.id), faded:p?.folded||p?.offline||p?.away}]">
-      <button v-if="!p" class="empty" :disabled="locked" :title="locked?undefined:'邀请玩家或添加陪练'" :aria-label="`空位 ${i+1}`" @click="open('invite')"><Plus v-if="!locked"/></button>
+      <button v-if="!p" class="empty" :disabled="locked" :title="locked?undefined:t.hexActive?'邀请玩家':'邀请玩家或添加陪练'" :aria-label="`空位 ${i+1}`" @click="open('invite')"><Plus v-if="!locked"/></button>
       <template v-else>
         <Transition :css="false" @leave="fold">
           <div v-if="p.cards?.length && (!p.folded||p.id===t.me.id)" :key="t.hand" class="pocket" :class="{discarded:p.folded}">

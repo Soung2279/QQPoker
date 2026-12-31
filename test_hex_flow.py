@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from hand import HEX_POOL
+from hand import HEX_POOL, hex_info
 from store import Store
 from table import Table
 
@@ -30,44 +30,94 @@ class HexFlowTest(unittest.TestCase):
 
     def intro(self, kind):
         t = self.t
-        if not t.vote:
-            self.expire()
+        if not t.hex_active:
+            t.command(self.a, dict(type="requestHexVote"))
+            if t.hand:
+                self.expire()
+            for pid in t.vote.voters:
+                t.command(t.online[pid], dict(type="hexVote", voteId=t.vote.id, agree=True))
         old = t.number, t.dealer
-        for pid in t.vote.voters:
-            t.command(t.online[pid], dict(type="hexVote", voteId=t.vote.id, agree=True))
         with patch("table.random.choice", return_value=kind) as pick:
             self.expire()
-            view = t.view(self.a)
-            self.assertEqual(view["hex"], t.view(self.b)["hex"])
-            self.assertEqual(view["hex"]["id"], kind)
-            self.assertEqual((view["phase"], view["pot"], view["board"]), ("intro", 0, []))
-            self.assertEqual(old, (t.number, t.dealer))
-            self.assertIsNone(t.hand)
-            pick.assert_called_once_with(tuple(HEX_POOL))
+        pick.assert_called_once()
+        pool, = pick.call_args.args
+        self.assertIsInstance(pool, tuple)
+        self.assertIn(kind, pool)
+        view = t.view(self.a)
+        self.assertEqual(view["hex"], t.view(self.b)["hex"])
+        self.assertEqual(view["hex"]["id"], kind)
+        self.assertTrue(view["hexActive"])
+        self.assertIsNone(view["hexVote"])
+        self.assertFalse({"hexIndex", "redraw", "refund", "original", "cards"} & seat(view, self.a).keys())
+        self.assertEqual((view["phase"], view["pot"], view["board"]), ("intro", 0, []))
+        self.assertEqual(old, (t.number, t.dealer))
+        self.assertIsNone(t.hand)
+        return pool
+
+    def test_draw_excludes_only_the_previous_hex_and_allows_a_b_a(self):
+        t = self.t
+        previous = None
+        for kind in ("basic", "refresh", "basic"):
+            pool = self.intro(kind)
+            self.assertCountEqual(pool, set(HEX_POOL) - {previous})
+            self.expire()
+            self.assertEqual(t.hand.hex_id, kind)
+            self.expire()
+            t.act("fold")
+            previous = kind
+
+    def test_cancelled_intro_does_not_replace_last_dealt_hex(self):
+        t = self.t
+        self.intro("basic")
+        self.expire()
+        self.expire()
+        t.act("fold")
+        self.intro("blade")
+        t.kick(self.b)
+        self.expire()
+        self.assertEqual((t.view(self.a)["phase"], t.number), ("idle", 1))
+        self.b = self.add()
+        self.assertCountEqual(self.intro("blade"), set(HEX_POOL) - {"basic"})
 
     def test_all_six_then_a_normal_hand_no_carry_over(self):
         t, a, b = self.t, self.a, self.b
+        previous = None
         for kind in HEX_POOL:
             with self.subTest(kind=kind):
-                self.intro(kind)
+                pool = self.intro(kind)
+                self.assertCountEqual(pool, set(HEX_POOL) - {previous})
+                info = hex_info(kind)
+                details = info["details"]
+                self.assertIsInstance(details, list)
+                self.assertTrue(details)
+                self.assertTrue(all(isinstance(line, str) and line.strip() for line in details))
+                self.assertNotEqual("".join(details), info["description"])
+                self.assertEqual(t.view(a)["hex"], info)
                 self.expire()
                 view = t.view(a)
+                self.assertEqual(view["hex"]["details"], details)
                 self.assertEqual((view["phase"], view["pot"], view["actor"]), ("opening", 30, None))
                 self.assertIsNone(view["legal"])
                 with self.assertRaises(ValueError):
                     t.command(a, dict(type="move", hand=t.number, move="call", version=view["version"]))
                 self.expire()
+                self.assertEqual(t.view(b)["hex"]["details"], details)
                 while t.hand.actor:
                     t.act("call")
                 history = self.store.history(a.id)[0]
                 self.assertEqual(history["hex"]["id"], kind)
                 self.assertEqual(len(history["board"]), 3 if kind == "basic" else 5)
                 self.assertEqual(history["mine"], t.hand.cards[a.id])
-                self.expire()
-                poll = t.view(b)
-                self.assertEqual((poll["phase"], poll["hex"], poll["hexActive"]), ("voting", None, False))
-                self.assertFalse({"hexIndex", "redraw", "refund", "original", "cards"} & seat(poll, a).keys())
-        t.command(b, dict(type="hexVote", voteId=t.vote.id, agree=False))
+                previous = kind
+        t.command(b, dict(type="requestHexVote", hand=t.number, target=False))
+        self.expire()
+        poll = t.view(b)
+        self.assertEqual((poll["phase"], poll["hex"], poll["hexActive"]), ("voting", None, True))
+        self.assertFalse(poll["hexVote"]["target"])
+        self.assertFalse({"hexIndex", "redraw", "refund", "original", "cards"} & seat(poll, a).keys())
+        for player in (a, b):
+            t.command(player, dict(type="hexVote", voteId=t.vote.id, agree=True))
+        self.assertFalse(t.hex_active)
         self.expire()
         self.assertEqual(t.view(b)["phase"], "play")
         self.assertIsNone(t.view(b)["hex"])
@@ -76,6 +126,31 @@ class HexFlowTest(unittest.TestCase):
             t.act("call")
         self.assertNotIn("hex", self.store.history(b.id)[0])
         self.assertEqual((a.hands, b.hands), (7, 7))
+        # A normal hand clears the live effect, but does not reset the draw history.
+        self.assertCountEqual(self.intro(next(iter(HEX_POOL))), set(HEX_POOL) - {previous})
+
+    def test_pending_switch_does_not_interrupt_refresh_and_timeout_keeps_hex(self):
+        t, a, b = self.t, self.a, self.b
+        self.intro("refresh")
+        self.expire()
+        deadline = t.deadline
+        self.assertTrue(t.view(b)["canRequestHexVote"])
+        t.command(b, dict(type="requestHexVote", hand=t.number, target=False))
+        self.assertEqual((t.view(a)["phase"], t.deadline), ("opening", deadline))
+        self.assertTrue(t.view(a)["hexVotePending"])
+        for p in (a, b):
+            t.command(p, dict(type="redraw", hand=t.number, refresh=False))
+        self.expire()
+        t.act("fold")
+        self.expire()
+        self.assertEqual(t.view(b)["phase"], "voting")
+        t.command(a, dict(type="hexVote", voteId=t.vote.id, agree=True))
+        self.expire()
+        result = t.view(b)
+        self.assertEqual(result["hexVote"]["outcome"], "timeout")
+        self.assertTrue(result["hexActive"])
+        self.assertFalse(result["hexVotePending"])
+        self.intro("basic")
 
     def test_redraw_is_private_once_per_hand_and_survives_reconnect(self):
         t, a, b = self.t, self.a, self.b
@@ -116,7 +191,6 @@ class HexFlowTest(unittest.TestCase):
         self.expire()
         self.assertNotIn("original", seat(t.view(a), a))
         t.act("fold")
-        self.expire()
         self.intro("blade")
         late = self.add()
         self.expire()

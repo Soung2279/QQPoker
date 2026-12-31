@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { Activity, Trophy, Users, History, Volume2, VolumeX, Settings, BookOpen,
   ChevronRight, ChevronDown, X, Check, UserPlus, Bot, ExternalLink, LogOut,
-  Plus, Minus, RefreshCw, Copy, Armchair, Layers3, Radio, MessagesSquare, Coffee } from 'lucide-vue-next'
+  Plus, Minus, RefreshCw, Copy, Armchair, Layers3, Radio, MessagesSquare, Coffee, Vote, Clock3 } from 'lucide-vue-next'
 import Board from './Board.vue'
 import Card from './Card.vue'
 import Actions from './Actions.vue'
@@ -124,17 +124,24 @@ onMounted(()=>{
 </script>
 
 <template>
-  <main class="app" :class="{'no-motion':!motion, playing, hex:t?.hexActive || t?.hexVote?.outcome==='passed'}">
+  <main class="app" :class="{'no-motion':!motion, playing, hex:t?.hexActive}">
     <Entry v-if="status==='entry'"/>
-    <header v-if="t" :inert="opening">
+    <header v-if="t">
       <div class="brand"><img src="/mark.svg" alt=""/><strong>QQ<span>Poker</span></strong></div>
       <div class="connection" :class="{warn:status!=='online'}"><i/>{{status==='online'?'已连接':'连接中'}}</div>
       <div v-if="t" class="info">
         <span class="blind"><i class="chip gold"/>盲注 <b>{{t.blinds.join(' / ')}}</b></span>
         <span><Users :size="17"/><b>{{people.length}} <i>/ {{t.seats.length}}</i></b></span>
         <span v-if="playing" class="number"><Layers3 :size="16"/>第 {{ t.hand }} 手</span>
+        <button v-if="t.canRequestHexVote || t.hexVotePending" class="mode-vote"
+          :disabled="!t.canRequestHexVote || status!=='online'" aria-live="polite"
+          :title="`${playing?'本手结算后':'现在'}投票切换至${t.hexActive?'普通德州':'海克斯模式'}`"
+          @click="send('requestHexVote',{hand:t.hand, target:!t.hexActive})">
+          <Clock3 v-if="t.hexVotePending" :size="16"/><Vote v-else :size="16"/>
+          {{t.hexVotePending?'结算后投票':t.hexActive?'投票回普通':'投票开海克斯'}}
+        </button>
       </div>
-      <nav>
+      <nav :inert="opening">
         <button v-if="!t.watchOnly && !t.me.member && !mine?.active" class="member-login" title="使用 QQ 号入桌" aria-label="使用 QQ 号入桌" @click="switchPlayer">QQ<span>入桌</span></button>
         <button v-if="t.me.member && playing" class="chat-button" :class="{live:listening, unread:chat.length&&!chatOpen}"
           :title="chatTitle" aria-label="群聊" :aria-expanded="chatOpen" @click="toggleChat"><MessagesSquare/></button>
@@ -303,7 +310,7 @@ onMounted(()=>{
       </div>
       <div class="reconnect" v-else><RefreshCw class="spin"/>{{t?'正在恢复连接…':'正在连接牌桌…'}}</div>
     </div>
-    <HexBallot v-if="t?.hexVote && status==='online'" :key="t.hexVote.id" :vote="t.hexVote" :hand="t.hand+1"/>
+    <HexBallot v-if="t?.hexVote && status==='online'" :key="t.hexVote.id" :vote="t.hexVote"/>
     <HexIntro v-if="t?.phase==='intro' && t.hex && status==='online'" :hex="t.hex"/>
     <Transition name="veil"><div v-if="toast" role="status" class="toast">{{toast}}</div></Transition>
   </main>

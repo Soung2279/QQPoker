@@ -22,7 +22,7 @@ export interface Seat extends Player {
 }
 export interface Hex {
   id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'
-  title: string; description: string
+  title: string; description: string; details?: string[]
   flopIndex?: number; flopCard?: string; remaining?: number
 }
 export interface Round {
@@ -32,7 +32,7 @@ export interface Round {
 }
 export interface EventRow { id: number; text: string; kind: string; time: number }
 export interface HexVote {
-  id: string; solo: boolean; voters: {id:number; agree:boolean|null}[]
+  id: string; target: boolean; solo: boolean; voters: {id:number; agree:boolean|null}[]
   outcome: 'passed'|'veto'|'timeout'|null; veto: string|null
 }
 export interface Snapshot {
@@ -46,6 +46,7 @@ export interface Snapshot {
   tipLimit: number; tipBusy: boolean; tip: {target:number;token:string;expires:number}|null
   actor: number|null; phase: 'idle'|'play'|'starting'|'voting'|'reveal'|'intro'|'opening'|'result'; street: string
   hexVote: HexVote|null; hexActive: boolean; hex: Hex|null
+  hexVotePending: boolean; canRequestHexVote: boolean
   legal: null|{call: number; min: number|null; max: number|null; matched: number; fold: boolean}
   board: string[]; pot: number; events: EventRow[]; blinds: number[]; deadline: number; now: number
   awards: {id: number; pool: number; amount: number}[]; reactionReadyAt: number
@@ -126,7 +127,8 @@ export function notify(text: string) {
 export function send(type: string, data: object = {}) {
   if (table.value && !['hello','sync'].includes(type)) {
     const {phase,hexVote} = table.value
-    if (phase==='intro' || (hexVote && type!=='hexVote') || (phase==='opening' && type!=='redraw')) return
+    if (phase==='intro' || (hexVote && type!=='hexVote')
+        || (phase==='opening' && type!=='redraw' && type!=='requestHexVote')) return
   }
   if (ws?.readyState !== 1) { notify('正在连接牌桌…'); return }
   ws.send(JSON.stringify({type, ...data}))

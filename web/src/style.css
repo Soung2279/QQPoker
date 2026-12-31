@@ -44,7 +44,6 @@ button:active:not(:disabled),.action:active{transform:scale(.965)}
 @keyframes aurora{from{transform:translateX(-6%)}to{transform:translateX(6%)}}
 .app.hex .rail{background:linear-gradient(135deg,#abfdff,#326591 16%,#2d295e 45%,#cc8aff 72%,#202451 88%,#5cceeb)}
 .app.hex .felt{background:radial-gradient(ellipse at 42% 40%,#186177,#1c436d 55%,#262455 92%)}
-.hex .street strong{color:#acfaff}
 header,footer,nav,.brand,.connection,.info,.info span,.tools,.decisions,.lobby-actions{display:flex;align-items:center}
 header,footer{position:relative;z-index:5;padding:0 var(--pad);justify-content:space-between;user-select:none}
 header{border-bottom:1px solid #b3deff1c;background:#0714279c;box-shadow:0 6px 28px #0110291a}
@@ -62,6 +61,12 @@ header{border-bottom:1px solid #b3deff1c;background:#0714279c;box-shadow:0 6px 2
 .info span+span{border-left:1px solid #8293b344}
 .info b{font:600 16px/1.1 "Segoe UI",sans-serif;color:#f6f9ff}
 .info i{font-weight:400;font-style:normal;color:#afc2d7}
+.mode-vote{gap:6px;height:34px;min-width:122px;padding:0 10px;border:1px solid transparent;border-radius:20px;
+  color:#fff;font-size:13px;font-weight:650;box-shadow:0 3px 10px #010b2455;
+  background:linear-gradient(115deg,#096380,#414495 55%,#803d87) padding-box,
+    linear-gradient(115deg,#93fff1,#b5b1ff 55%,#ffaede) border-box}
+.mode-vote svg{color:#b2fff4}
+.mode-vote:disabled{opacity:1;filter:none;background:#122542;color:#c3d3ea;border-color:#6384a7}
 nav,.tools{gap:clamp(16px,1.85vw,32px)}
 nav button,.tools button,.feed{font-size:14px;color:#d8e4f4;font-weight:500;min-height:40px}
 nav button svg,.tools button svg,.lobby-actions svg,.feed>svg:first-child{width:20px;height:20px;stroke-width:1.85}
@@ -92,17 +97,6 @@ footer{background:linear-gradient(0deg,#061124f5,#091a30d9);border-top:1px solid
    inset 0 4px 23px 4px #00151ee0,inset 0 -1px 5px #001d1d}
 .felt:before{content:'';inset:0;background:url(/grain.svg);opacity:.44;mix-blend-mode:soft-light}
 .felt:after{content:'';inset:4px;border:1px solid #89ebcd36}
-.rim-lights{position:absolute;inset:calc(var(--rim) - 3px);pointer-events:none}
-@supports (offset-path:inset(0 round 999px)){
-  .rim-lights i{position:absolute;top:0;left:0;offset-path:inset(0 round var(--curve));
-    width:clamp(54px,8vw,114px);height:3px;border-radius:50%;
-    background:linear-gradient(90deg,transparent,#ffda74 55%,#ffffeb 82%,transparent);
-    filter:drop-shadow(0 0 4px #ffc54b);animation:orbit 10s steps(480) infinite}
-  .rim-lights i:after{content:"";position:absolute;right:14%;top:-1px;width:6px;height:5px;
-    border-radius:50%;background:#fffdeb;box-shadow:0 0 6px 2px #ffdc7e,0 0 17px 5px #ffbb46}
-  .rim-lights i+i{animation-delay:-5s}
-  @keyframes orbit{to{offset-distance:100%}}
-}
 .app:not(.no-motion) .line:before{content:"";position:absolute;inset:0;border-radius:inherit;
   box-shadow:inset 0 0 clamp(24px,5vw,76px) #5cffcf45;animation:breathe 3.4s ease-in-out infinite alternate}
 .app:not(.no-motion) .acting .portrait:before{content:"";position:absolute;inset:-5px;border-radius:50%;
