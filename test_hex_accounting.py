@@ -52,8 +52,7 @@ class HexAccountingTest(unittest.TestCase):
 
         # Four odd contributions total 236: round once, not once per bet.
         self.assertEqual(h.summary["awards"], [dict(id=winner.id, pool=0, amount=472)])
-        for p, stack, delta, score, rate in [(loser, -18, -236, -1136, -100),
-                                            (winner, 2254, 236, 1136, 100)]:
+        for p, stack, delta, rate in [(loser, -18, -236, -100), (winner, 2254, 236, 100)]:
             view = h.seat_view(p, p.id)
             self.assertEqual(view["refund"], dict(amount=118, version=h.version))
             self.assertNotIn("refund", h.seat_view(p, -1))
@@ -65,7 +64,7 @@ class HexAccountingTest(unittest.TestCase):
                              (236, 118, stack, delta))
             for account in (p, self.store.find(self.tokens[p.id])):
                 self.assertEqual((account.stack, account.score, account.counted_score, account.rate_sum),
-                                 (stack, score, delta, rate))
+                                 (stack, delta, delta, rate))
 
     def test_basic_all_in_side_pot_refunds_exclude_uncalled_excess(self):
         h = self.deal("basic", [51, 102, 200], "AhAd KhKd 7c6s 2s4d8h9cQs")
@@ -143,8 +142,8 @@ class HexAccountingTest(unittest.TestCase):
         h.act("call")
         h.settle(self.store)
         self.assertEqual([r["invested"] for r in h.summary["results"]], [3200, 3200])
-        self.assertEqual((short.stack, short.score), (80, -120))
-        self.assertEqual((deep.stack, deep.score), (11120, 3120))
+        self.assertEqual((short.stack, short.score), (80, -200))
+        self.assertEqual((deep.stack, deep.score), (11120, 3200))
         self.assertEqual(self.store.history(short.id)[0]["delta"], -200)
 
     def test_wealth_fold_covers_only_spent_credit(self):

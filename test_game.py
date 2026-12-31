@@ -826,7 +826,11 @@ class TableTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     t.react(a, invalid)
             self.assertEqual(t.react(a, data)["amount"], 3000)
-            self.assertEqual((a.stack, b.stack, a.score, b.score), (-2000, 4000, -3000, 3000))
+            self.assertEqual((a.stack, b.stack, a.score, b.score), (-2000, 4000, 0, 0))
+            self.assertEqual((a.tip_limit, b.tip_limit), (0, 6000))
+            self.assertEqual(self.store.ranking(), [])
+            with self.assertRaises(ValueError):
+                self.store.tip(a, b, 1)
             with self.assertRaisesRegex(ValueError, "冷却"):
                 t.react(a, dict(item="beg", target=a.id))
             clock.return_value += 1
@@ -859,12 +863,46 @@ class TableTest(unittest.TestCase):
         self.assertEqual(t.view(a)["seats"][0]["available"], 990)
         self.assertFalse(t.view(a)["canRefill"])
         t.act("fold")
-        self.assertEqual((a.stack, a.score, b.stack, b.score), (-760, -1760, 2760, 1760))
+        self.assertEqual((a.stack, a.score, b.stack, b.score), (-760, -10, 2760, 10))
+        self.assertEqual([(p["id"], p["score"]) for p in self.store.ranking()], [(b.id, 10), (a.id, -10)])
         self.assertEqual(self.store.find(token).profile(), a.profile())
         self.assertEqual(self.store.history(a.id)[0]["delta"], -10)
         t.command(a, dict(type="refill"))
-        self.assertEqual((a.stack, a.score), (1240, -1760))
+        self.assertEqual((a.stack, a.score), (1240, -10))
         self.assertEqual(self.store.find(token).profile(), a.profile())
+
+    def test_tip_ranking_counts_gross_sent_and_excludes_received_only(self):
+        a, b, c = self.add(), self.add(), self.add()
+        self.store.tip(a, b, 500)
+        self.store.tip(b, a, 700)
+        self.store.tip(a, c, 250)
+        self.assertEqual([(p["id"], p["sent"], p["times"]) for p in self.store.tip_ranking()],
+                         [(a.id, 750, 2), (b.id, 700, 1)])
+        self.assertEqual(self.store.ranking(), [])
+
+    def test_migrate_tip_scores_once_preserves_reset_chips_and_allowance(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "legacy.sqlite3"
+        legacy = Store(path)
+        a, token = legacy.login_qq("12345678", "A")
+        b, other = legacy.login(None)
+        with legacy.db as db:
+            db.execute("ALTER TABLE players DROP COLUMN tip_net")
+            db.executemany("INSERT INTO tips(sender,recipient,amount) VALUES(?,?,?)",
+                           [(a.id, b.id, 1400), (b.id, a.id, 100)])
+            db.execute("UPDATE players SET score=8690,stack=0,debt=310 WHERE id=?", (a.id,))
+            db.execute("UPDATE players SET score=1300,stack=2300 WHERE id=?", (b.id,))
+        legacy.db.close()
+        for _ in range(2):
+            store = Store(path)
+            try:
+                sender, recipient = store.find(token), store.find(other)
+                self.assertEqual((sender.score, sender.stack, sender.tip_limit), (9990, -310, 11690))
+                self.assertEqual((recipient.score, recipient.stack, recipient.tip_limit), (0, 2300, 4300))
+                self.assertEqual(store.db.execute("SELECT score FROM player_profiles").fetchone()[0], 9990)
+                self.assertEqual([p["id"] for p in store.ranking()], [a.id])
+                self.assertEqual([p["sent"] for p in store.tip_ranking()], [1400, 100])
+            finally:
+                store.db.close()
 
     def test_broke_spectator_can_request_and_receive_tip(self):
         t = self.table
@@ -892,6 +930,9 @@ class TableTest(unittest.TestCase):
         self.assertEqual(tuple(self.store.db.execute("SELECT stack,score FROM players WHERE id=?",
                                                       (a.id,)).fetchone()), (1000, 0))
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM tips").fetchone()[0], 0)
+        self.assertEqual(self.store.tip_ranking(), [])
+        self.assertEqual(a.tip_limit, 3000)
+        self.assertEqual(self.store.db.execute("SELECT tip_net FROM players WHERE id=?", (a.id,)).fetchone()[0], 0)
 
 
 def read_until(ws, test):
@@ -1015,7 +1056,7 @@ class LocalAdminTest(unittest.TestCase):
         reopened = Store(path)
         self.addCleanup(reopened.db.close)
         saved = reopened.find(token)
-        self.assertEqual((saved.stack, saved.score), (0, -1400))
+        self.assertEqual((saved.stack, saved.score, saved.tip_limit), (0, 0, 1600))
         self.assertEqual(reopened.db.execute("SELECT count(*) FROM credits").fetchone()[0], 2)
 
 

@@ -14,14 +14,15 @@ class RewardTest(unittest.TestCase):
 
     def test_mage_chance_endpoints_and_rounding(self):
         with (patch("hex_rewards.random.random", side_effect=[.5, .499, 0, .1]) as chance,
-              patch("hex_rewards.random.randint", side_effect=[15, 30, 29]) as percent):
+              patch("hex_rewards.random.randint", side_effect=[30, 50, 49]) as percent):
             self.assertEqual(mage_refund(0), 0)
             chance.assert_not_called()
             self.assertEqual(mage_refund(1000), 0)
-            self.assertEqual(mage_refund(1000), 150)
+            percent.assert_not_called()
             self.assertEqual(mage_refund(1000), 300)
-            self.assertEqual(mage_refund(10), 2)
-            self.assertEqual(percent.call_args_list, [call(15, 30)] * 3)
+            self.assertEqual(mage_refund(1000), 500)
+            self.assertEqual(mage_refund(11), 5)
+            self.assertEqual(percent.call_args_list, [call(30, 50)] * 3)
 
     def test_credit_pays_debt_without_score_or_refill_and_rejects_stale_balance(self):
         a, token = self.store.login(None)
@@ -29,28 +30,31 @@ class RewardTest(unittest.TestCase):
         self.store.tip(a, b, 1150)
         stale = self.store.find(token)
         self.store.refund(a, 100)
-        self.assertEqual((a.stack, a.score), (-50, -1150))
+        self.assertEqual((a.stack, a.score), (-50, 0))
         with self.assertRaisesRegex(ValueError, "余额已变化"):
             self.store.refund(stale, 100)
         self.assertEqual(stale.stack, -150)
         self.store.refund(a, 80)
         saved = self.store.find(token)
-        self.assertEqual((saved.stack, saved.score), (30, -1150))
+        self.assertEqual((saved.stack, saved.score, saved.tip_net), (30, 0, -1150))
         self.assertEqual(self.store.refills_left(a, 0), DAILY_REFILLS)
 
     def test_mage_only_new_bets_including_final_call_and_unchanged_buy_in(self):
         a, ta = self.store.login(None)
         b, tb = self.store.login(None)
-        with patch("hand.mage_refund", side_effect=lambda chips: chips // 5) as roll:
+        with (patch("hand.mage_refund", wraps=mage_refund) as roll,
+              patch("hex_rewards.random.random", return_value=.25),
+              patch("hex_rewards.random.randint", side_effect=[30, 50, 40, 50, 30])):
             h = Hand(1, [a, b], a, hex_id="mage")
             h.begin()
             with self.assertRaises(ValueError):
                 h.act("raise", 21, store=self.store)
             roll.assert_not_called()
             h.act("raise", 100, store=self.store)
-            self.assertEqual(self.store.find(ta).stack, 1018)
+            self.assertEqual(self.store.find(ta).stack, 1027)
             view = h.seat_view(a, a.id)
-            self.assertEqual((view["stack"], view["available"], view["handLimit"]), (918, 900, 1000))
+            self.assertEqual((view["stack"], view["available"], view["handLimit"]), (927, 900, 1000))
+            self.assertEqual(view["refund"]["amount"], 27)
             h.act("raise", 250, store=self.store)
             h.act("call", store=self.store)
             h.act("call", store=self.store)  # free check
@@ -59,10 +63,12 @@ class RewardTest(unittest.TestCase):
             h.act("call", store=self.store)
             self.assertEqual(roll.call_args_list, [call(n) for n in (90, 230, 150, 750, 750)])
             h.settle(self.store)
-        for player, token, credit in [(a, ta, 198), (b, tb, 196)]:
+        # A gets 30% of 90, 40% of 150 and 50% of 750. B gets 50% of 230 and 30% of 750.
+        for player, token, credit in [(a, ta, 462), (b, tb, 340)]:
             delta = h.state.payoffs[h.players.index(player)]
             saved = self.store.find(token)
-            self.assertEqual((saved.stack, saved.score), (1000 + delta + credit, delta))
+            self.assertEqual((saved.stack, saved.score, saved.counted_score, saved.tip_net),
+                             (1000 + delta + credit, delta, delta, 0))
             history = self.store.history(player.id)[0]
             row = next(r for r in history["results"] if r["id"] == player.id)
             self.assertEqual((row["refund"], history["delta"], row["invested"]), (credit, delta, 1000))
@@ -80,7 +86,7 @@ class RewardTest(unittest.TestCase):
         b, _ = self.store.login(None)
         h = Hand(1, [a, b], a, hex_id="mage")
         h.begin()
-        with patch("hand.mage_refund", side_effect=[0, 196, 196]):
+        with patch("hand.mage_refund", side_effect=[0, 490, 490]):
             h.act("raise", 1000, store=self.store)
             version = h.version
             self.store.db.execute("PRAGMA query_only=ON")
@@ -90,7 +96,7 @@ class RewardTest(unittest.TestCase):
             self.store.db.execute("PRAGMA query_only=OFF")
             h.act("call", store=self.store)
         h.settle(self.store)
-        self.assertEqual(a.stack + b.stack, 2196)
+        self.assertEqual(a.stack + b.stack, 2490)
         self.assertEqual(a.score + b.score, 0)
 
     def test_lone_boosts_whole_pool_before_splitting_and_accumulates_side_pot(self):

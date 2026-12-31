@@ -45,7 +45,7 @@ button:active:not(:disabled),.action:active{transform:scale(.965)}
 @keyframes aurora{from{transform:translateX(-6%)}to{transform:translateX(6%)}}
 .app.hex .rail{background:linear-gradient(135deg,#abfdff,#326591 16%,#2d295e 45%,#cc8aff 72%,#202451 88%,#5cceeb)}
 .app.hex .felt{background:radial-gradient(ellipse at 42% 40%,#186177,#1c436d 55%,#262455 92%)}
-header,footer,nav,.brand,.connection,.info,.info span,.tools,.decisions,.lobby-actions{display:flex;align-items:center}
+header,footer,nav,.identity,.brand,.connection,.info,.info span,.tools,.decisions,.lobby-actions{display:flex;align-items:center}
 header,footer{position:relative;z-index:5;padding:0 var(--pad);justify-content:space-between;user-select:none}
 header{border-bottom:1px solid #b3deff1c;background:#0714279c;box-shadow:0 6px 28px #0110291a}
 .brand{gap:10px;letter-spacing:-1.2px;line-height:1}
@@ -142,10 +142,42 @@ nav .member-login{color:var(--gold);font-weight:700;gap:4px}
 .chat-button.live{color:#81e1c7}
 .chat-button.unread:after{content:"";position:absolute;top:7px;right:-3px;
   width:8px;aspect-ratio:1;background:var(--gold);border-radius:50%;box-shadow:0 0 0 2px #08192e}
+.catalog-button{color:#91edff;gap:6px}
+.catalog-button b{background:linear-gradient(110deg,#90fff3,#a9dbff 42%,#e2b9ff 76%,#ffc6df);
+  background-clip:text;color:transparent;white-space:nowrap}
+/* Give the table controls room to shift when the right-hand menu is wider than the brand. */
+@media(min-width:761px) and (min-aspect-ratio:10/11){
+  header{display:grid;grid-template-columns:minmax(max-content,1fr) auto minmax(max-content,1fr);gap:14px}
+  header .info{position:static;transform:none}
+  header nav{justify-self:end}
+}
 @media(max-width:1350px){
   .app nav:has(.chat-button,.member-login) button span,.app nav:has(.chat-button,.member-login) .divider{display:none}
 }
-@media(max-width:360px){
-  .app nav:has(.chat-button,.member-login){gap:13px}
+@media(min-width:761px) and (max-width:900px){
+  .app nav{gap:14px}
+  .app .info span{padding-inline:9px}
+}
+@media(max-width:760px){
+  .app nav{gap:0}
+  .app nav button{min-width:36px}
+  .app nav .circle+.circle{margin-left:0}
+  .catalog-button b{padding-right:8px}
+}
+@media(max-width:420px){
+  .app nav button{min-width:clamp(28px,8.25vw,34px)}
+  .catalog-button{gap:4px;font-size:12px}
+  .catalog-button b{padding-right:5px}
+}
+@media(max-width:390px){
   .app .brand strong{font-size:18px}
+  .app header{padding-inline:10px}
+}
+@media(max-width:354px),(min-width:761px) and (max-width:820px){
+  .catalog-button b{display:none}
+}
+@media(max-width:335px){
+  .app .brand img{width:26px;height:26px}
+  .app .brand{gap:3px}
+  .app .brand strong{font-size:16px}
 }

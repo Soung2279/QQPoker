@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Activity, Trophy, Users, History, Volume2, VolumeX, Settings, BookOpen,
+import { Activity, Trophy, Users, History, Volume2, VolumeX, Settings, BookOpen, BookOpenText,
   ChevronRight, ChevronDown, X, Check, UserPlus, Bot, ExternalLink, LogOut,
   Plus, Minus, RefreshCw, Copy, Armchair, Layers3, Radio, MessagesSquare, Coffee, Vote, Clock3 } from 'lucide-vue-next'
 import Board from './Board.vue'
@@ -8,21 +8,33 @@ import Card from './Card.vue'
 import Actions from './Actions.vue'
 import Entry from './Entry.vue'
 import Avatar from './Avatar.vue'
+import GiftIcon from './GiftIcon.vue'
 import FramePicker from './FramePicker.vue'
 import GroupChat from './GroupChat.vue'
 import HexBallot from './HexBallot.vue'
 import HexIntro from './HexIntro.vue'
+import HexCatalog from './HexCatalog.vue'
 import PrismChoice from './PrismChoice.vue'
 import {
   connect, rejoin, loginError, table as t, status, toast, notify, rounds, send, sound, effect, motion,
-  mine, ownQQ, people, ranking, avatarStyle, fmt, signed, averageScore, independent, changeAccount, chat, listening, remote, invitation, reaction, seconds, redraw, choosing
+  mine, ownQQ, people, ranking, tipRanking, avatarStyle, fmt, signed, averageScore, independent, changeAccount, chat, listening, remote, invitation, reaction, seconds, redraw, choosing
 } from './game'
 
 const panel = ref('')
-const rankedPlayers = computed(()=>ranking.value.map(row=>{
-  const seat = people.value.find(player=>player.id===row.id)
-  return seat ? {...row, frame:seat.frame, diamonds:seat.diamonds} : row
-}))
+const rankTab = ref<'score'|'tips'>('score')
+const rankedPlayers = computed(()=>{
+  const rows = rankTab.value==='tips'
+    ? (tipRanking.value ?? []).map(p=>({...p, count:`${p.times} 次`, value:`${fmt(p.sent)} 筹码`}))
+    : ranking.value.map(p=>({...p, count:`${p.hands} 场`, value:signed(p.score)}))
+  return rows.map(row=>{
+    const seat = people.value.find(player=>player.id===row.id)
+    return seat ? {...row, frame:seat.frame, diamonds:seat.diamonds} : row
+  })
+})
+function switchRankTab(){
+  rankTab.value = rankTab.value==='score' ? 'tips' : 'score'
+  document.getElementById(`rank-${rankTab.value}`)?.focus()
+}
 const board = ref<InstanceType<typeof Board>>()
 const name = ref('')
 const avatar = ref(0)
@@ -52,7 +64,7 @@ async function inviteLink(){
 }
 const titles:Record<string,string> = {
   frames:'头像框', profile:'个人资料', invite:'邀请入桌', bots:'管理陪练', settings:'牌桌设置',
-  ranking:'积分排行', history:'牌局记录', guide:'牌型大小', events:'牌桌动态'
+  ranking:'排行榜', history:'牌局记录', guide:'牌型大小', events:'牌桌动态'
 }
 const guide = [
   ['同花顺','As Ks Qs Js Ts'],['四条','Kh Kc Ks Kd 3c'],['葫芦','Qh Qc Qs 7d 7c'],
@@ -60,9 +72,10 @@ const guide = [
   ['两对','Ad Ac 6s 6h 3h'],['一对','Jh Jc 8c 5s 3d'],['高牌','As Jd 8c 5h 3d']
 ]
 function open(key:string){
-  if(key && t.value?.watchOnly) return
+  if(key && key!=='catalog' && t.value?.watchOnly) return
   chatOpen.value = false
   if (key==='invite') void inviteLink()
+  if (key==='ranking') rankTab.value='score'
   if (key==='profile' && t.value) {
     name.value=t.value.me.name
     avatar.value=t.value.me.avatar
@@ -106,6 +119,9 @@ watch(()=>t.value?.phase, phase=>{
   if (t.value?.hexVote || phase==='intro' || phase==='opening') open('')
   if (phase==='result'&&!t.value?.watchOnly&&['history','ranking'].includes(panel.value)) send(panel.value)
 })
+watch(()=>t.value?.actor, actor=>{
+  if (panel.value==='catalog' && actor && actor===t.value?.me.id) open('')
+})
 watch(()=>t.value?.settlementVersion, ()=>{
   if(panel.value==='ranking' && !t.value?.watchOnly) send('ranking')
 })
@@ -128,8 +144,10 @@ onMounted(()=>{
   <main class="app" :class="{'no-motion':!motion, playing, hex:t?.hexActive}">
     <Entry v-if="status==='entry'"/>
     <header v-if="t">
-      <div class="brand"><img src="/mark.svg" alt=""/><strong>QQ<span>Poker</span></strong></div>
-      <div class="connection" :class="{warn:status!=='online'}"><i/>{{status==='online'?'已连接':'连接中'}}</div>
+      <div class="identity">
+        <div class="brand"><img src="/mark.svg" alt=""/><strong>QQ<span>Poker</span></strong></div>
+        <div class="connection" :class="{warn:status!=='online'}"><i/>{{status==='online'?'已连接':'连接中'}}</div>
+      </div>
       <div v-if="t" class="info">
         <span class="blind"><i class="chip gold"/>盲注 <b>{{t.blinds.join(' / ')}}</b></span>
         <span><Users :size="17"/><b>{{people.length}} <i>/ {{t.seats.length}}</i></b></span>
@@ -143,6 +161,8 @@ onMounted(()=>{
         </button>
       </div>
       <nav :inert="opening">
+        <button class="catalog-button" title="海克斯图鉴" aria-label="海克斯图鉴" aria-haspopup="dialog"
+          @click="open('catalog')"><BookOpenText aria-hidden="true"/><b><span>海克斯</span>图鉴</b></button>
         <button v-if="!t.watchOnly && !t.me.member && !mine?.active" class="member-login" title="使用 QQ 号入桌" aria-label="使用 QQ 号入桌" @click="switchPlayer">QQ<span>入桌</span></button>
         <button v-if="t.me.member && playing" class="chat-button" :class="{live:listening, unread:chat.length&&!chatOpen}"
           :title="chatTitle" aria-label="群聊" :aria-expanded="chatOpen" @click="toggleChat"><MessagesSquare/></button>
@@ -187,13 +207,37 @@ onMounted(()=>{
         <button v-else @click="send(t.queue?'leave':'join')"><Armchair/>{{t.queue?'取消候补':'入座'}}</button>
       </div>
     </footer>
+    <HexCatalog v-if="panel==='catalog' && t && status==='online'" :current="t.hex?.id" @close="open('')"/>
     <Transition name="veil">
-      <div class="overlay" v-if="panel && t" @click.self="open('')">
+      <div class="overlay" v-if="panel && panel!=='catalog' && t" @click.self="open('')">
         <section class="dialog" role="dialog" aria-modal="true" :aria-label="titles[panel]" :key="panel">
           <div class="dialog-title">
             <h2>{{ titles[panel] }}</h2><button aria-label="关闭" @click="open('')"><X/></button>
           </div>
-          <div class="scroll">
+          <template v-if="panel==='ranking'">
+            <div class="rank-tabs" role="tablist" aria-label="排行榜类型">
+              <button v-for="tab in (['score','tips'] as const)" :key="tab" :id="`rank-${tab}`"
+                role="tab" aria-controls="rank-list" :aria-selected="rankTab===tab" :tabindex="rankTab===tab?0:-1"
+                @click="rankTab=tab" @keydown.left.prevent="switchRankTab" @keydown.right.prevent="switchRankTab">
+                <Trophy v-if="tab==='score'" :size="18"/><GiftIcon v-else item="tip"/>
+                {{tab==='score'?'得分榜':'打赏榜'}}
+              </button>
+            </div>
+            <div class="scroll rank-list" id="rank-list" role="tabpanel" :aria-labelledby="`rank-${rankTab}`" :key="rankTab" tabindex="0">
+              <div v-if="!tipRanking && rankTab==='tips'" class="blank"><GiftIcon item="tip"/>牌桌服务更新后可查看打赏榜</div>
+              <div class="blank" v-else-if="!rankedPlayers.length">
+                <template v-if="rankTab==='tips'"><GiftIcon item="tip"/>还没有人送出红包</template>
+                <template v-else><Trophy/>打完第一手后查看排名</template>
+              </div>
+              <div v-for="(p,i) in rankedPlayers" :key="p.id" class="row">
+                <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo" :frame="p.frame" :diamonds="p.diamonds"/><b class="clip-name">{{p.name}}</b>
+                <small>{{p.count}}</small><strong class="push" :class="{value:rankTab==='tips',plus:rankTab==='score'&&p.score>0}">{{p.value}}</strong>
+              </div>
+              <p v-if="tipRanking" class="hint">{{rankTab==='tips'?'按累计送出的筹码排名，收到的红包不抵扣。':'得分只随牌局结果变化，收发红包和补充筹码均不计分。'}}</p>
+              <p v-else class="hint">当前牌桌仍使用旧版计分，服务更新后会自动校正红包收支。</p>
+            </div>
+          </template>
+          <div class="scroll" v-else>
             <template v-if="panel==='invite'">
               <p v-if="link">把完整链接发给群里的朋友，输入 QQ 号即可加入这一桌。</p>
               <p v-else>当前仅限本机访问。启动好友联机后，可在这里复制邀请链接。</p>
@@ -259,14 +303,6 @@ onMounted(()=>{
             </template>
             <template v-else-if="panel==='events'">
               <div class="row log" v-for="e in [...t.events].reverse()" :key="e.id" :class="e.kind"><time>{{clock(e.time)}}</time>{{e.text}}</div>
-            </template>
-            <template v-else-if="panel==='ranking'">
-              <div class="blank" v-if="!ranking.length"><Trophy/>打完第一手后查看排名</div>
-              <div v-for="(p,i) in rankedPlayers" :key="p.id" class="row">
-                <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo" :frame="p.frame" :diamonds="p.diamonds"/><b class="clip-name">{{p.name}}</b>
-                <small>{{p.hands}} 场</small><strong class="push" :class="p.score>0?'plus':''">{{signed(p.score)}}</strong>
-              </div>
-              <p class="hint">总得分包含牌局净输赢和打赏收支，补充筹码不计入排名。</p>
             </template>
             <template v-else-if="panel==='history'">
               <div class="blank" v-if="!rounds.length"><History/>还没有完成的牌局</div>

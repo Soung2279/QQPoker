@@ -50,6 +50,7 @@ class Player:
     frame: str = "base"
     owned_frames: list[str] = field(default_factory=list, init=False)
     photo: str | None = field(default=None, init=False)
+    tip_net: int = field(default=0, init=False)
     counted_score: int = field(default=0, init=False)
     rate_sum: float = field(default=0.0, init=False)
     rate_base: int = field(default=0, init=False)
@@ -60,7 +61,7 @@ class Player:
 
     @property
     def tip_limit(self):
-        return max(0, self.score + TIP_ALLOWANCE)
+        return max(0, self.score + self.tip_net + TIP_ALLOWANCE)
 
     def profile(self):
         rated = self.hands - self.rate_base
@@ -108,6 +109,7 @@ class Store:
                 sender INTEGER NOT NULL, recipient INTEGER NOT NULL CHECK(sender != recipient),
                 amount INTEGER NOT NULL CHECK(amount > 0), created TEXT DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE INDEX IF NOT EXISTS tips_by_sender ON tips(sender, amount);
         """)
         with self.db as db:
             db.execute("BEGIN")
@@ -126,6 +128,19 @@ class Store:
                                    ((amount, row["id"], p["id"]) for p, amount in
                                     zip(players, amounts, strict=True) if p["id"] > 0))
             columns = {row["name"] for row in db.execute("PRAGMA table_info(players)")}
+            if "tip_net" not in columns:
+                # The old score included both sides of every tip. Preserve the score
+                # reset and the original spending limit without replaying any chips.
+                db.execute("ALTER TABLE players ADD COLUMN tip_net INTEGER NOT NULL DEFAULT 0")
+                db.execute("""
+                    UPDATE players SET tip_net=t.net, score=score-t.net
+                    FROM (
+                        SELECT player, sum(delta) AS net FROM (
+                            SELECT sender AS player, -amount AS delta FROM tips
+                            UNION ALL
+                            SELECT recipient, amount FROM tips
+                        ) GROUP BY player
+                    ) AS t WHERE players.id=t.player""")
             if "diamonds" not in columns:
                 db.execute("ALTER TABLE players ADD COLUMN diamonds INTEGER NOT NULL DEFAULT 0 CHECK(diamonds >= 0)")
             if "frame" not in columns:
@@ -240,6 +255,7 @@ class Store:
     def _player(self, row):
         p = Player(**{key: row[key] for key, f in Player.__dataclass_fields__.items() if f.init})
         p.stack -= row["debt"]
+        p.tip_net = row["tip_net"]
         p.owned_frames = json.loads(row["owned_frames"])
         p.counted_score = row["counted_score"]
         p.rate_sum = row["rate_sum"]
@@ -312,12 +328,13 @@ class Store:
         """, (player.id, player.id, day, day + 86400)).fetchone()[0]
         return max(0, DAILY_REFILLS - used)
 
-    def _adjust(self, player, chips, score):
+    def _adjust(self, player, chips, *, tip=False):
         balance = player.stack + chips
         updated = self.db.execute("""
-            UPDATE players SET stack=?, debt=?, score=score+?
-            WHERE id=? AND stack-debt=? AND score=?""",
-            (max(0, balance), max(0, -balance), score, player.id, player.stack, player.score))
+            UPDATE players SET stack=?, debt=?, tip_net=tip_net+?
+            WHERE id=? AND stack-debt=? AND score=? AND tip_net=?""",
+            (max(0, balance), max(0, -balance), chips if tip else 0,
+             player.id, player.stack, player.score, player.tip_net))
         if not updated.rowcount:
             raise ValueError("余额已变化，请重新入桌")
 
@@ -326,7 +343,7 @@ class Store:
         if player.bot or type(amount) is not int or amount <= 0:
             raise ValueError("无效的筹码返还")
         with self.db:
-            self._adjust(player, amount, 0)
+            self._adjust(player, amount)
         player.stack += amount
 
     def snow_reward(self, sender, recipient, amount):
@@ -335,8 +352,8 @@ class Store:
                 or type(amount) is not int or amount <= 0):
             raise ValueError("无效的互动奖励")
         with self.db:
-            self._adjust(sender, amount, 0)
-            self._adjust(recipient, amount, 0)
+            self._adjust(sender, amount)
+            self._adjust(recipient, amount)
         sender.stack += amount
         recipient.stack += amount
 
@@ -349,7 +366,7 @@ class Store:
             now = int(time.time())
             if not self.refills_left(player, refill_day(now)):
                 raise ValueError("今日已补充 3 次，可以发送「求打赏」")
-            self._adjust(player, REFILL, 0)
+            self._adjust(player, REFILL)
             db.execute("INSERT INTO credits(player,amount,created) VALUES(?,?,datetime(?,'unixepoch'))",
                        (player.id, REFILL, now))
         player.stack += REFILL
@@ -358,16 +375,16 @@ class Store:
         if sender.bot or recipient.bot or sender.id == recipient.id:
             raise ValueError("请向另一位玩家打赏")
         if type(amount) is not int or not 0 < amount <= sender.tip_limit:
-            raise ValueError(f"请输入正整数，当前最多可打赏 {sender.tip_limit} 分")
+            raise ValueError(f"请输入正整数，当前最多可打赏 {sender.tip_limit} 筹码")
         with self.db as db:
-            self._adjust(sender, -amount, -amount)
-            self._adjust(recipient, amount, amount)
+            self._adjust(sender, -amount, tip=True)
+            self._adjust(recipient, amount, tip=True)
             db.execute("INSERT INTO tips(sender,recipient,amount) VALUES(?,?,?)",
                        (sender.id, recipient.id, amount))
         sender.stack -= amount
-        sender.score -= amount
+        sender.tip_net -= amount
         recipient.stack += amount
-        recipient.score += amount
+        recipient.tip_net += amount
 
     def last_hand(self):
         return self.db.execute("SELECT coalesce(max(id),0) FROM hands").fetchone()[0]
@@ -400,3 +417,12 @@ class Store:
                                WHERE score != 0 OR EXISTS (SELECT 1 FROM results r WHERE r.player=p.id)
                                ORDER BY score DESC, wins DESC,id LIMIT 50""")
         return [self._player(r).profile() for r in rows]
+
+    def tip_ranking(self):
+        rows = self.db.execute("""
+            SELECT p.*, t.sent, t.times FROM players p JOIN (
+                SELECT sender, sum(amount) AS sent, count(*) AS times
+                FROM tips GROUP BY sender
+            ) t ON t.sender=p.id
+            ORDER BY t.sent DESC, p.id LIMIT 50""")
+        return [dict(self._player(r).profile(), sent=r["sent"], times=r["times"]) for r in rows]

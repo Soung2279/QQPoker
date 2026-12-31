@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { gsap } from 'gsap'
 import { Bot, Plus, UserPlus, Armchair, Trophy, Coins, Crown, Gem, SmilePlus, RefreshCw } from 'lucide-vue-next'
-import { choosing, effect, fmt, mine, motion, people, redraw, seconds, send, signed, type Seat, type Snapshot, type Tier } from './game'
+import { choosing, effect, fmt, hexCatalog, mine, motion, people, redraw, seconds, send, signed, type Seat, type Snapshot, type Tier } from './game'
 import { deal, boardCards, showdown } from './deal'
 import Avatar from './Avatar.vue'
 import DealCard from './DealCard.vue'
@@ -29,7 +29,13 @@ const locked = computed(()=>props.t.watchOnly || mine.value?.away || opening.val
 const animateOpening = ref(false)
 const dealing = ref(false)
 const activeHex = computed(()=>dealing.value || props.t.phase==='intro' ? undefined : props.t.hex?.id)
-const flexRank = computed(()=>props.t.phase==='result' ? '' : activeHex.value==='ace' ? 'A' : activeHex.value==='king' ? 'K' : '')
+const flexRank = computed(()=>{
+  if (props.t.phase==='result') return ''
+  if (activeHex.value==='ace') return 'A'
+  if (activeHex.value==='two') return '2'
+  // A running pre-update table can still deal the retired variant until it restarts.
+  return !hexCatalog.value && activeHex.value==='king' ? 'K' : ''
+})
 const community = computed(()=>{
   const {hex,board} = props.t
   const basic = hex?.id==='basic'

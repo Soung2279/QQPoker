@@ -6,6 +6,7 @@ import StickerIcon from './StickerIcon.vue'
 
 interface Throw {
   id:number; target:number; item:Gift|Sticker; amount?:number; still:boolean; style:Record<string,string>
+  snow:boolean
   fragments:Record<string,string>[]
 }
 const isSticker = (item:Gift|Sticker):item is Sticker=>item in stickers
@@ -38,6 +39,9 @@ watch(reaction, event=>{
   const start = portrait(event.sender), end = portrait(event.target)
   if(!start || !end) return
   const sticker = isSticker(event.item)
+  // The server marks only rewarded throws. Don't rely on the table phase: a
+  // delayed event can arrive as the hand settles.
+  const snow = (event.reward ?? 0)>0 && !sticker && event.item!=='tip'
   const size = sticker ? Math.min(112,Math.max(66,end.width*1.45)) : Math.max(40,end.width*.9)
   const center = end.left+end.width/2
   const x = sticker ? Math.max(size/2+3,Math.min(innerWidth-size/2-3,center)) : center
@@ -47,34 +51,35 @@ watch(reaction, event=>{
   const top = Math.max(arena?.top??0,document.querySelector('header .info')?.getBoundingClientRect().bottom??0)
   const height = Math.min(158, Math.hypot(dx,dy)*.32+40, y+dy*.5-top-size*.8)
   const id = nextId++
+  const spin = event.item==='tip' ? 28 : snow ? 115 : 390
   const style = {
     left:x+'px',top:y+'px','--size':size+'px',
     '--ceiling':`${top-y}px`,'--floor':`${y-(arena?.bottom??innerHeight)}px`,
     '--dx':dx+'px','--dy':dy+'px','--mx':dx*.5+Math.sign(dy)*Math.min(64,Math.abs(dy)*.18)+'px',
-    '--my':dy*.5-height+'px','--spin':(dx<0?1:-1)*(event.item==='tip'?28:390)+'deg'
+    '--my':dy*.5-height+'px','--spin':(dx<0?1:-1)*spin+'deg'
   }
   if(sticker || event.item==='tip') throws.value = throws.value.filter(f=>f.target!==event.target || !isSticker(f.item))
   throws.value = [...throws.value,{id,style,item:event.item,target:event.target,amount:event.amount,
-    still:!motion.value,fragments:fragments(event.item)}]
+    still:!motion.value,snow,fragments:snow ? [] : fragments(event.item)}]
   const timer = window.setTimeout(()=>{
     throws.value = throws.value.filter(f=>f.id!==id)
     timers.delete(timer)
-  },sticker ? 2600 : event.item==='tip' ? 2300 : !motion.value ? 950 : event.item==='flower' ? 2300 : 1750)
+  },sticker ? 2600 : event.item==='tip' ? 2300 : !motion.value ? 950 : snow ? 650 : event.item==='flower' ? 2300 : 1750)
   timers.add(timer)
 },{flush:'sync'})
 onUnmounted(()=>timers.forEach(t=>clearTimeout(t)))
 </script>
 <template>
   <div class="reactions" aria-hidden="true">
-    <div v-for="gift in throws" :key="gift.id" v-memo="[gift,motion]" class="impact" :class="[gift.item,{still:gift.still||!motion}]" :style="gift.style">
+    <div v-for="gift in throws" :key="gift.id" v-memo="[gift,motion]" class="impact" :class="[gift.item,{still:gift.still||!motion,snow:gift.snow}]" :style="gift.style">
       <StickerIcon v-if="isSticker(gift.item)" :item="gift.item"/>
       <template v-else>
-        <template v-if="!gift.still && motion && gift.item!=='tip'">
+        <template v-if="!gift.still && motion && !gift.snow && gift.item!=='tip'">
           <i v-for="n in gift.fragments.length>12?6:2" :key="n" class="trail" :style="{'--n':n}"/>
         </template>
         <div class="projectile"><GiftIcon :item="gift.item"/></div>
         <strong v-if="gift.amount" class="tip-value">+{{fmt(gift.amount)}}</strong>
-        <div v-if="!gift.still && motion" class="burst">
+        <div v-if="!gift.still && motion && !gift.snow" class="burst">
           <div class="wave"/>
           <svg v-if="gift.item==='egg'||gift.item==='tomato'" class="splat" viewBox="0 0 100 100">
             <path fill="currentColor" d="M37 31Q38 38 25 29C6 15 3 36 18 36Q36 40 20 48C9 53 11 64 26 59Q34 56 29 71C22 87 35 91 39 72Q49 62 57 77C63 89 76 81 68 69Q63 55 82 61C92 65 97 50 80 50Q64 48 83 34C93 22 78 20 69 32Q59 40 61 21C63 4 49 10 50 20Q49 33 40 21C30 9 21 23 37 31"/>
@@ -122,6 +127,16 @@ onUnmounted(()=>timers.forEach(t=>clearTimeout(t)))
 .projectile,.burst{top:-.5em;left:-.5em;width:1em;height:1em}
 .projectile{animation:lob var(--flight) both}
 .projectile svg{display:block;width:100%;height:100%;filter:drop-shadow(0 .08em .05em #01082077)}
+/* At a half-second cooldown keep just the icon and one short, unfiltered ring. */
+.snow:not(.still){--flight:.38s;font-size:clamp(32px,calc(var(--size)*.8),48px)}
+.snow:not(.still) .projectile svg{filter:none}
+.snow:not(.still):after{content:'';position:absolute;inset:-.5em;
+  border-radius:50%;border:2px solid var(--tone);animation:snow-hit .23s var(--flight) ease-out both}
+@keyframes snow-hit{
+  from{opacity:0;transform:scale(.42)}
+  22%{opacity:.86}
+  to{opacity:0;transform:scale(1.25)}
+}
 @keyframes lob{
   0%{transform:translate(var(--dx),var(--dy)) rotate(var(--spin)) scale(.32);animation-timing-function:ease-out}
   49%{transform:translate(var(--mx),var(--my)) rotate(calc(var(--spin)*.45)) scale(1.28);animation-timing-function:ease-in}

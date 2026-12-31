@@ -5,6 +5,8 @@ from collections import defaultdict
 
 
 WEALTH_CREDIT = 3000
+SNOW_REWARD = 50
+MAGE_RATE = (30, 50)
 
 
 def account_payoff(hand, index: int) -> int:
@@ -23,7 +25,7 @@ def mage_refund(amount: int) -> int:
     """Roll only on chips newly committed by a voluntary action."""
     if amount <= 0 or random.random() >= .5:
         return 0
-    return amount * random.randint(15, 30) // 100
+    return amount * random.randint(*MAGE_RATE) // 100
 
 
 def lone_bonus(awards: list[dict], remaining: int) -> dict[int, int]:

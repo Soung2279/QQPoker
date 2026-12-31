@@ -81,6 +81,8 @@ class HexFlowTest(unittest.TestCase):
 
     def test_entire_pool_then_a_normal_hand_no_carry_over(self):
         t, a, b = self.t, self.a, self.b
+        self.assertIn("two", HEX_POOL)
+        self.assertNotIn("king", HEX_POOL)
         previous = None
         for kind in HEX_POOL:
             with self.subTest(kind=kind):
@@ -96,6 +98,7 @@ class HexFlowTest(unittest.TestCase):
                 self.expire()
                 view = t.view(a)
                 self.assertEqual(view["hex"]["details"], details)
+                self.assertEqual(view["hex"].get("snowReward"), 50 if kind == "snow" else None)
                 self.assertEqual((view["phase"], view["pot"], view["actor"]), ("opening", 30, None))
                 self.assertIsNone(view["legal"])
                 self.assertEqual(view["handCap"], 6000 if kind == "wealth" else 3000)
@@ -174,9 +177,11 @@ class HexFlowTest(unittest.TestCase):
         self.expire()
         self.expire()
         before = t.view(a)
+        self.assertEqual(before["hex"]["snowReward"], 50)
         with patch("table.time.monotonic", return_value=100) as clock:
             event = t.react(a, dict(target=b.id, item="flower", reward=500))
-            self.assertEqual(event["reward"], 10)
+            self.assertEqual(event["reward"], before["hex"]["snowReward"])
+            self.assertEqual([row["stack"] for row in self.store.accounts()], [1050, 1050])
             self.assertAlmostEqual(event["otherReadyAt"] - event["readyAt"], .5)
             t.disconnect(a)
             t.connect(a)
@@ -185,30 +190,36 @@ class HexFlowTest(unittest.TestCase):
                 t.react(a, dict(target=b.id, item="egg"))
             clock.return_value = 100.5
             rejoined = t.view(a)
+            self.assertEqual(rejoined["hex"]["snowReward"], 50)
             self.assertEqual(rejoined["reactionReadyAt"], 0)
             self.assertGreater(rejoined["reactionOtherReadyAt"], rejoined["now"])
             with self.assertRaisesRegex(ValueError, "冷却"):
                 t.command(a, dict(type="tipStart", target=b.id))
             with self.assertRaisesRegex(ValueError, "冷却"):
                 t.react(a, dict(target=a.id, item="beg"))
-            t.react(a, dict(target=b.id, item="egg"))
-            t.react(b, dict(target=a.id, item="tomato"))
-            self.assertEqual((a.stack, b.stack, a.score, b.score), (1030, 1030, 0, 0))
+            self.assertEqual(t.react(a, dict(target=b.id, item="egg"))["reward"], 50)
+            self.assertEqual(t.react(b, dict(target=a.id, item="tomato"))["reward"], 50)
+            self.assertEqual((a.stack, b.stack, a.score, b.score), (1150, 1150, 0, 0))
             for p in (a, b):
-                self.assertEqual(seat(t.view(a), p)["available"], seat(before, p)["available"])
+                current, original = seat(t.view(a), p), seat(before, p)
+                self.assertEqual(current["stack"], original["stack"] + 150)
+                self.assertEqual((current["available"], current["handLimit"]),
+                                 (original["available"], original["handLimit"]))
+                self.assertEqual(p.tip_net, 0)
             self.assertEqual(t.view(a)["legal"], before["legal"])
             while t.hand.actor:
                 t.act("call")
             for p in (a, b):
                 history = self.store.history(p.id)[0]
-                self.assertEqual((p.stack, p.score), (1030 + history["delta"], history["delta"]))
-                self.assertEqual([r["snowReward"] for r in history["results"]], [30, 30])
+                self.assertEqual(p.stack, 1150 + history["delta"])
+                self.assertEqual((p.score, p.counted_score), (history["delta"],) * 2)
+                self.assertEqual([r["snowReward"] for r in history["results"]], [150, 150])
             clock.return_value = 101
             with self.assertRaisesRegex(ValueError, "冷却"):
                 t.react(b, dict(target=a.id, item="flower"))
             clock.return_value = 101.5
             self.assertNotIn("reward", t.react(b, dict(target=a.id, item="flower")))
-            self.assertEqual(a.stack + b.stack, 2060)
+            self.assertEqual(a.stack + b.stack, 2300)
 
     def test_snow_excludes_unavailable_players_tips_and_stickers(self):
         t, a, b = self.t, self.a, self.b
@@ -239,8 +250,13 @@ class HexFlowTest(unittest.TestCase):
             for p, q in ((a, b), (b, a)):
                 with self.assertRaisesRegex(ValueError, "冷却"):
                     t.react(p, dict(throw, target=q.id))
-        self.assertEqual((a.stack, b.stack, observer.stack), (975, 1025, 1000))
-        self.assertFalse(t.hand.snow_rewards)
+            self.assertEqual((a.stack, b.stack, observer.stack), (975, 1025, 1000))
+            self.assertFalse(t.hand.snow_rewards)
+            clock.return_value = 101
+            t.react(a, throw)
+        self.assertEqual((a.stack, b.stack, observer.stack), (1025, 1075, 1000))
+        self.assertEqual((a.tip_net, b.tip_net, a.score, b.score), (-25, 25, 0, 0))
+        self.assertEqual(t.hand.snow_rewards, {a.id: 50, b.id: 50})
 
     def test_snow_second_credit_failure_rolls_back_both_and_allows_retry(self):
         t, a, b = self.t, self.a, self.b
@@ -257,8 +273,9 @@ class HexFlowTest(unittest.TestCase):
         self.assertEqual([row["stack"] for row in self.store.accounts()], [1000, 1000])
         self.assertFalse(t.hand.snow_rewards)
         db.execute("DROP TRIGGER fail_recipient")
-        self.assertEqual(t.react(a, throw)["reward"], 10)
-        self.assertEqual([row["stack"] for row in self.store.accounts()], [1010, 1010])
+        self.assertEqual(t.react(a, throw)["reward"], 50)
+        self.assertEqual([row["stack"] for row in self.store.accounts()], [1050, 1050])
+        self.assertEqual(t.hand.snow_rewards, {a.id: 50, b.id: 50})
 
     def test_redraw_is_private_once_per_hand_and_survives_reconnect(self):
         t, a, b = self.t, self.a, self.b

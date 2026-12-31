@@ -57,30 +57,69 @@ class RoundTwoCardsTest(unittest.TestCase):
             self.check_replay(deck)
 
     def test_upgrade_changes_the_winner_and_not_the_original_deal(self):
-        for kind, rank, other in (("ace", "A", "K"), ("king", "K", "A")):
+        cases = (
+            ("ace", "A", "KhQhJhTh3c", "皇家同花顺"),
+            ("two", "2", "Ah3h4h5hTc", "同花顺"),
+        )
+        for kind, rank, board, label in cases:
             with self.subTest(kind=kind):
-                deck = deal(kind, f"{rank}c2s 9h8h {other}hQhJhTh3c")
+                deck = deal(kind, f"{rank}cKs 9h8h {board}")
                 deck.resolve()
-                self.assertEqual(deck.cards[0], [rank + "c", "2s"])
+                self.assertEqual(deck.cards[0], [rank + "c", "Ks"])
                 all_in(deck)
                 self.assertEqual(deck.state.stacks, [200, 0])
-                self.assertEqual(deck.cards[0], [rank + "h", "2s"])
-                self.assertEqual(deck.original[0], [rank + "c", "2s"])
-                self.assertEqual(deck.rank(0, deck.board5)[0], "皇家同花顺")
+                self.assertEqual(deck.cards[0], [rank + "h", "Ks"])
+                self.assertEqual(deck.original[0], [rank + "c", "Ks"])
+                self.assertEqual(deck.rank(0, deck.board5)[0], label)
+                history = HexHistory.loads(deck.phh())
+                self.assertEqual(history.user_defined_fields, {"_hex": kind, "_extras": rank + "h"})
+                self.assertIn(f"d dh p1 {rank}cKs", history.actions)
+                self.assertIn(f"p1 sm {rank}hKs", history.actions)
                 self.check_replay(deck)
 
+    def test_two_leaves_king_ordinary_even_when_a_suited_king_would_win(self):
+        deck = deal("two", "Kc2s 9h8h AhQhJhTh3c")
+        all_in(deck)
+        self.assertEqual(deck.state.stacks, [0, 200])
+        self.assertEqual(deck.cards[0], ["Kc", "2h"])
+        self.assertEqual(deck.rank(0, deck.board5)[0], "同花")
+        self.check_replay(deck)
+
+    def test_historical_king_phh_replays_a_duplicate_suited_pair(self):
+        # A real pre-change hand. Standard hold'em cannot rank this Kh-Kh flush.
+        history = HexHistory.loads("""
+variant = 'NT'
+ante_trimming_status = false
+antes = [0, 0]
+blinds_or_straddles = [10, 20]
+min_bet = 20
+starting_stacks = [100, 100]
+actions = ['d dh p1 KcKd', 'd dh p2 9h8h', 'p2 cbr 100', 'p1 cc', 'p2 sm 9h8h',
+           'p1 sm KhKh', 'd db AhQhJh', 'd db Ts', 'd db 3c']
+_hex = 'king'
+_extras = 'KhKh'
+""")
+        replay = list(history)[-1]
+        self.assertFalse(replay.status)
+        self.assertEqual(replay.stacks, [200, 0])
+        high = replay.get_hand(0, 0, 0)
+        self.assertEqual(high.entry.label, pk.Label.FLUSH)
+        self.assertEqual(list(map(repr, high.cards)).count("Kh"), 2)
+
     def test_upgrade_never_changes_public_suit(self):
-        for kind, rank, other, label in (("ace", "A", "K", "同花顺"), ("king", "K", "A", "同花")):
+        for kind, prefix, card, label in (("ace", "Th9h 3s3d AcKhQhJh8d", "Ac", "同花顺"),
+                                           ("two", "Ah3h 6s6d 2c4h5h8hKd", "2c", "同花")):
             with self.subTest(kind=kind):
-                deck = deal(kind, f"Th9h 3s3d {rank}c{other}hQhJh8d")
+                deck = deal(kind, prefix)
                 all_in(deck)
                 self.assertEqual(deck.rank(0, deck.board5)[0], label)
+                self.assertEqual(repr(next(deck.state.get_board_cards(0))), card)
                 self.check_replay(deck)
 
     def test_both_upgraded_holes_can_make_the_same_suited_face(self):
-        for kind, rank, other in (("ace", "A", "K"), ("king", "K", "A")):
+        for kind, rank, opponent in (("ace", "A", "Jh9h"), ("two", "2", "Js9s")):
             with self.subTest(kind=kind):
-                deck = deal(kind, f"{rank}c{rank}d Jh9h {other}hQh8h4s3c")
+                deck = deal(kind, f"{rank}c{rank}d {opponent} KhQh8h4s3c")
                 all_in(deck)
                 self.assertEqual(deck.cards[0], [rank + "h"] * 2)
                 self.assertEqual(deck.rank(0, deck.board5)[0], "同花")
@@ -88,11 +127,13 @@ class RoundTwoCardsTest(unittest.TestCase):
                 self.check_replay(deck)
 
     def test_upgrade_matches_a_board_face_without_consuming_it_or_altering_side_pot(self):
-        deck = deal("ace", "AcQh 9h8h 4d4c AhKhJh6h2d", (40, 100, 100))
-        all_in(deck)
-        self.assertEqual(deck.state.stacks, [120, 120, 0])
-        self.assertEqual(deck.rank(0, deck.board5)[1].count("Ah"), 2)
-        self.check_replay(deck)
+        for kind, rank in (("ace", "A"), ("two", "2")):
+            with self.subTest(kind=kind):
+                deck = deal(kind, f"{rank}cQh 9h8h 4d4c {rank}hKhJh6c7d", (40, 100, 100))
+                all_in(deck)
+                self.assertEqual(deck.state.stacks, [120, 120, 0])
+                self.assertEqual(deck.rank(0, deck.board5)[1].count(rank + "h"), 2)
+                self.check_replay(deck)
 
     def test_equally_strong_choices_are_randomized_only_once_at_showdown(self):
         deck = deal("ace", "Ac2h 9d8d QdJh7s3s2s")
@@ -108,20 +149,20 @@ class RoundTwoCardsTest(unittest.TestCase):
         self.check_replay(deck)
 
     def test_identical_deals_resolve_independently_and_replay_their_own_suits(self):
-        prefix = "Ac2h 9d8d QdJh7s3s2s"
-        first, second = deal("ace", prefix), deal("ace", prefix)
+        prefix = "2cKh 9d8d QdJh7s3sKs"
+        first, second = deal("two", prefix), deal("two", prefix)
         for deck, index in ((first, 1), (second, 3)):
             with patch("hex_cards.random.choice", side_effect=lambda choices: choices[index]):
                 all_in(deck)
-        self.assertEqual(first.cards[0], ["Ad", "2h"])
-        self.assertEqual(second.cards[0], ["As", "2h"])
+        self.assertEqual(first.cards[0], ["2d", "Kh"])
+        self.assertEqual(second.cards[0], ["2s", "Kh"])
         for deck in (second, first):
             fields = HexHistory.loads(deck.phh()).user_defined_fields
-            self.assertEqual(fields, {"_hex": "ace", "_extras": deck.cards[0][0]})
+            self.assertEqual(fields, {"_hex": "two", "_extras": deck.cards[0][0]})
             self.check_replay(deck)
 
     def test_fold_does_not_resolve_against_an_unseen_board(self):
-        deck = deal("king", "Kc2h 9h8d AhQhJhTh3c")
+        deck = deal("two", "Kc2s 9h8d Ah3h4h5hTc")
         deck.state.fold()
         deck.resolve()
         self.assertEqual(deck.cards, deck.original)
@@ -146,7 +187,7 @@ class RoundTwoCardsTest(unittest.TestCase):
         self.assertEqual(GAME.hand_types, (pk.StandardHighHand,))
 
     def test_two_to_ten_seats_use_one_physical_deck_even_with_short_blinds(self):
-        for kind in ("science", "ace", "king", "giant"):
+        for kind in ("science", "ace", "two", "giant"):
             for n in range(2, 11):
                 with self.subTest(kind=kind, players=n):
                     deck = HexCards(kind, GAME, [4, 5] + [100] * (n - 2))

@@ -21,6 +21,7 @@ from admin import admin_app
 from astrbot_plugin_qqpoker.messages import QQ
 from astrbot_plugin_qqpoker.records import stats
 from friends import PORT as FRIEND_PORT, friend_app, invitation
+from hand import HEX_POOL
 from qq_bridge import GROUP, LOCAL, NETWORK_ERRORS, GroupUnavailable, QQBridge
 from store import Store
 from table import RejoinRequired, Table
@@ -239,7 +240,11 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
             return
         old = clients.get(player.id)
         client = clients[player.id] = Client(ws)
-        client.send(dict(type="welcome", token=token, member=bool(player.qq), qq=player.qq))
+        # Send the public rules once per connection, not with every turn.
+        catalog = [dict(id=key, title=rule.title, description=rule.description)
+                   for key, rule in HEX_POOL.items()]
+        client.send(dict(type="welcome", token=token, member=bool(player.qq), qq=player.qq,
+                         hexCatalog=catalog))
         sender = asyncio.create_task(client.writer())
         broadcast(table)
         bridge = app.state.bridge
@@ -261,8 +266,10 @@ def make_app(database, *, bridge_url=LOCAL, key_file=None, announce=False):
                 try:
                     if kind in ("history", "ranking"):
                         table.check_access(player, kind)
-                        rows = table.store.history(player.id) if kind == "history" else table.store.ranking()
-                        client.send(dict(type=kind, items=rows))
+                        if kind == "ranking":
+                            client.send(dict(type=kind, items=table.store.ranking(), tips=table.store.tip_ranking()))
+                        else:
+                            client.send(dict(type=kind, items=table.store.history(player.id)))
                     elif kind == "sync":
                         client.send(table.view(player))
                     elif kind == "reaction":

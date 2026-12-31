@@ -23,10 +23,14 @@ export interface Seat extends Player {
   redraw?: 'pending'|'kept'|'used'; hexIndex?: number
   refund?: {version:number; amount:number}
 }
-export interface Hex {
-  id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'|'wealth'|'glass'|'science'|'ace'|'king'|'snow'|'giant'
-  title: string; description: string; details?: string[]
-  flopIndex?: number; flopCard?: string; remaining?: number
+export interface HexSummary {
+  id: string; title: string; description: string
+}
+export interface Hex extends HexSummary {
+  id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'|'wealth'|'glass'|'science'|'ace'|'two'|'snow'|'giant'
+    | 'king' // Historical hands and pre-catalog servers only.
+  details?: string[]
+  flopIndex?: number; flopCard?: string; remaining?: number; snowReward?: number
 }
 export interface Round {
   hand: number; board: string[]; mine: string[]; log: string[]; delta: number; date: string
@@ -58,10 +62,12 @@ export interface Snapshot {
   awards: {id: number; pool: number; amount: number}[]; reactionReadyAt: number; reactionOtherReadyAt?: number
 }
 export const table = shallowRef<Snapshot>()
+export const hexCatalog = shallowRef<HexSummary[]>()
 export const ownQQ = ref('')
 export const mine = computed(() => table.value?.seats.find(p => p?.id === table.value?.me.id))
 export const people = computed(() => table.value?.seats.filter((p): p is Seat => !!p) || [])
 export const ranking = shallowRef<Player[]>([])
+export const tipRanking = shallowRef<(Player & {sent:number; times:number})[] | null>([])
 export const rounds = shallowRef<Round[]>([])
 export const chat = shallowRef<ChatLine[]>([])
 export const listening = ref(false)
@@ -167,9 +173,11 @@ export function redraw(choice:boolean|number) {
 }
 function clearTable() {
   table.value = undefined
+  hexCatalog.value = undefined
   ownQQ.value = ''
   rounds.value = []
   ranking.value = []
+  tipRanking.value = []
   chat.value = []
   reaction.value = undefined
   syncCooldown(0)
@@ -217,6 +225,7 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
     }
     if (msg.type === 'welcome') {
       choosing.value = false
+      hexCatalog.value = msg.hexCatalog
       session.setItem(key, msg.token)
       ownQQ.value = msg.qq || ''
       if (!msg.member) session.setItem(guestKey, msg.token)
@@ -241,7 +250,10 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
       if (msg.sender === table.value?.me.id) syncCooldown(msg.readyAt, msg.otherReadyAt)
       reaction.value = msg
     }
-    if (msg.type === 'ranking') ranking.value = msg.items
+    if (msg.type === 'ranking') {
+      ranking.value = msg.items
+      tipRanking.value = msg.tips ?? null
+    }
     if (msg.type === 'history') rounds.value = msg.items
     if (msg.type === 'error') {
       choosing.value = false

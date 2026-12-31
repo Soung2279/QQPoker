@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from astrbot_plugin_qqpoker.records import highlights
 from hand import BLINDS, HAND_CAP, HEX_POOL, Hand, hand_limit, hex_info
+from hex_rewards import SNOW_REWARD
 from store import FRAME_PRICES, NAMES, REFILL, WEEK, Player, refill_day, weekly_settlement_time
 
 SEATS = 10
@@ -18,7 +19,6 @@ RECONNECT_GRACE = 12
 OFFLINE_LIMIT = 10 * 60
 REACTION_SECONDS = 1
 SNOW_SECONDS = .5
-SNOW_REWARD = 10
 STICKERS = ("beg", "allin", "mercy", "shock")
 TIP_SELECTION_SECONDS = 30
 TIP_ANIMATION_SECONDS = 2.3
@@ -627,7 +627,7 @@ class Table:
             self.tip_pair = self.tip_token = None
             self.tip_until = time.monotonic() + TIP_ANIMATION_SECONDS
             event["amount"] = amount
-            self.notice(f"{p.name} 向 {recipient.name} 打赏了 {amount:,} 分", "tip")
+            self.notice(f"{p.name} 向 {recipient.name} 打赏了 {amount:,} 筹码", "tip")
             self.schedule()
         elif throwing and self.snowing:
             # Both parties are seated participants: check_access and the

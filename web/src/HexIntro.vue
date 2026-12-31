@@ -1,13 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Shrink, RefreshCw, Gem, WandSparkles, Flame, Swords, Coins, Zap, FlaskConical, Spade, Crown, Snowflake, Layers3 } from 'lucide-vue-next'
 import { seconds, type Hex } from './game'
+import HexEmblem from './HexEmblem.vue'
 
 defineProps<{hex:Hex}>()
-const icons = {
-  basic:Shrink, refresh:RefreshCw, prism:Gem, mage:WandSparkles, lone:Flame, blade:Swords,
-  wealth:Coins, glass:Zap, science:FlaskConical, ace:Spade, king:Crown, snow:Snowflake, giant:Layers3
-}
 const modal = ref<HTMLDialogElement>()
 onMounted(()=>modal.value?.showModal())
 </script>
@@ -15,7 +11,7 @@ onMounted(()=>modal.value?.showModal())
 <template>
   <dialog ref="modal" class="hex-intro" aria-labelledby="hex-title" aria-describedby="hex-rule" @cancel.prevent>
     <section>
-      <div class="emblem" aria-hidden="true"><component :is="icons[hex.id]"/></div>
+      <HexEmblem class="emblem" :kind="hex.id"/>
       <div class="eyebrow">本手海克斯</div>
       <h2 id="hex-title" tabindex="-1" autofocus>{{hex.title}}</h2>
       <p id="hex-rule">{{hex.description}}</p>
@@ -32,13 +28,8 @@ onMounted(()=>modal.value?.showModal())
   radial-gradient(ellipse at 30% 0%,#0ec3cf35,transparent 47%),
   radial-gradient(ellipse at 82% 85%,#a039e638,transparent 46%),#030820de}
 section{position:relative;width:min(94%,630px);text-align:center;animation:arrive .55s ease-out both}
-.emblem{isolation:isolate;width:clamp(68px,13vmin,124px);aspect-ratio:.87;margin:0 auto 20px;display:grid;
-  place-items:center;filter:drop-shadow(0 0 24px #55ceff66);animation:ignite .8s ease-out}
-.emblem:before,.emblem:after{content:'';position:absolute;inset:0;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);z-index:-1;
-  background:conic-gradient(from 90deg,#a5ffff,#ffc1f3,#ffa7ca,#ffe9a2,#7deeff,#baacff,#a5ffff)}
-.emblem:after{inset:4%;background:conic-gradient(from 60deg,#403686,#143463 16.6%,#363785 16.6%,#342359 33.3%,
-  #20295e 33.3%,#5952ac 50%,#164272 50%,#365b8a 66.6%,#277496 66.6%,#4957a5 83.3%,#333f7b 83.3%,#655aaa)}
-.emblem svg{width:51%;height:auto;stroke-width:1.7;filter:drop-shadow(0 0 6px #7dfcff)}
+.emblem{width:clamp(68px,13vmin,124px);margin:0 auto 20px;
+  filter:drop-shadow(0 0 24px #55ceff66);animation:ignite .8s ease-out}
 .eyebrow{font-weight:600;font-size:clamp(13px,1.6vw,17px);letter-spacing:.26em;color:#a1dafa;
   display:flex;align-items:center;justify-content:center;gap:16px}
 .eyebrow:before,.eyebrow:after{content:'';height:1px;width:19%;background:linear-gradient(90deg,transparent,#94c6ff)}

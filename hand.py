@@ -9,7 +9,7 @@ import pokerkit as pk
 
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
 from hex_cards import HexCards, HexHistory, high_rank
-from hex_rewards import WEALTH_CREDIT, account_payoff, mage_refund, settlement_bonuses
+from hex_rewards import MAGE_RATE, SNOW_REWARD, WEALTH_CREDIT, account_payoff, mage_refund, settlement_bonuses
 
 BLINDS = (10, 20)
 HAND_CAP = 3000
@@ -24,13 +24,14 @@ class HexRule(NamedTuple):
     details: tuple[str, ...]
 
 
-def suit_upgrade(rank):
-    return HexRule(f"升级：{rank}", f"你的手牌 {rank} 可以变成任意花色。摊牌时自动选出最强组合。", (
+def suit_upgrade(title, rank):
+    return HexRule(title, f"你的手牌 {rank} 可以变成任意花色。摊牌时自动选出最强组合。", (
         f"只有自己手里的 {rank} 能变花色，公共牌和其他点数保持不变。手里有两张 {rank} 时，两张都能变。",
         "花色循环仅自己可见。比牌时选最强组合，多个花色同样强则随机定一个；变色后允许出现相同牌面。",
     ))
 
 
+MAGE_RANGE = f"{MAGE_RATE[0]}%～{MAGE_RATE[1]}%"
 HEX_POOL = {
     "basic": HexRule("回归基本功", "翻牌、转牌、河牌各开 1 张。结算后，每人返还本手实际投入的 50%。", (
         "前三张公共牌随机保留一张作为翻牌，另外两张移出本手。转牌和河牌各开一张。",
@@ -48,9 +49,9 @@ HEX_POOL = {
         "新牌来自独立牌池，允许重复。例如，两张红桃 A 可以组成一对，也可以一起用于同花。",
         "仍按常规牌型取最强的五张。五张同点数不会组成新牌型，按四条配最佳踢脚牌比较。",
     )),
-    "mage": HexRule("大法师", "除盲注外，每次投入筹码有 50% 概率返还本次投入的 15%～30%。返还不计分。", (
-        "下注、跟注、加注和全下时各有 50% 概率返还本次新增投入的 15%～30%，向下取整。盲注和过牌不触发。",
-        "例如，已下注 100，再加到 300，只按新增的 200 计算，触发时返还 30～60。",
+    "mage": HexRule("大法师", f"除盲注外，每次投入筹码有 50% 概率返还本次投入的 {MAGE_RANGE}。返还不计分。", (
+        f"下注、跟注、加注和全下时各有 50% 概率返还本次新增投入的 {MAGE_RANGE}，向下取整。盲注和过牌不触发。",
+        f"例如，已下注 100，再加到 300，只按新增的 200 计算，触发时返还 {2 * MAGE_RATE[0]}～{2 * MAGE_RATE[1]} 筹码。",
         "返还直接记入账户，不减少底池，不计入得分，也不增加本手可用筹码。",
     )),
     "lone": HexRule("孤勇者", "比牌人数越少，底池加成越高。2 人比牌翻倍，10 人无加成。弃牌独赢不加成。", (
@@ -77,11 +78,11 @@ HEX_POOL = {
         "发牌前以相同概率选定数字组或字母组，再从选中的组里随机抽出五张不同的公共牌。",
         "手牌从剩下的牌中发放，不受分组限制。翻牌、转牌和河牌仍按正常顺序揭开。",
     )),
-    "ace": suit_upgrade("A"),
-    "king": suit_upgrade("K"),
-    "snow": HexRule("下雪天", "向其他玩家投掷表情只需冷却 0.5 秒，每次双方各得 10 筹码，不计分。", (
+    "ace": suit_upgrade("升级：A", "A"),
+    "two": suit_upgrade("升级 - 2", "2"),
+    "snow": HexRule("下雪天", f"向其他玩家投掷表情只需冷却 0.5 秒，每次双方各得 {SNOW_REWARD} 筹码，不计分。", (
         "下注期间，点击本手其他在线玩家的头像，选择「表情」，送鲜花、扔番茄或鸡蛋。",
-        "每次成功互动，双方账户各增加 10 筹码，不计入得分，也不增加本手可用额度。",
+        f"每次成功投掷，双方账户各增加 {SNOW_REWARD} 筹码，不计入得分，也不增加本手可用额度。",
         "自己的表情包和打赏红包仍冷却 1 秒，不触发奖励。结算后恢复普通互动。",
     )),
     "giant": HexRule("歌利亚巨人", "每人多发一张手牌，三选二自动取最强组合。赢得的底池额外增加 15%。", (
@@ -179,6 +180,8 @@ class Hand:
             info["flopCard"] = self.deck.board5[self.deck.flop_index]
         if self.hex_id == "lone":
             info["remaining"] = self.remaining
+        if self.hex_id == "snow":
+            info["snowReward"] = SNOW_REWARD
         return info
 
     def redraw(self, p, choice):

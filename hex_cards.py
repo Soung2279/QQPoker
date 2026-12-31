@@ -85,7 +85,12 @@ class _AceHand(_UpgradedHand):
     faces = pk.Card.clean("AcAdAhAs")
 
 
-class _KingHand(_UpgradedHand):
+class _TwoHand(_UpgradedHand):
+    target = pk.Rank.DEUCE
+    faces = pk.Card.clean("2c2d2h2s")
+
+
+class _LegacyKingHand(_UpgradedHand):
     target = pk.Rank.KING
     faces = pk.Card.clean("KcKdKhKs")
 
@@ -100,7 +105,7 @@ class _GiantHand(pk.StandardHighHand):
         return max(pk.StandardHighHand.from_game(pair, board) for pair in combinations(holes, 2))
 
 
-UPGRADES = {"ace": _AceHand, "king": _KingHand}
+UPGRADES = {"ace": _AceHand, "two": _TwoHand}
 
 
 def _per_deal(hand_type):
@@ -144,7 +149,11 @@ class HexHistory(pk.HandHistory):
     """Replay PHH using its optional QQPoker rules, also accepting ordinary PHH."""
 
     def create_game(self):
-        return _configure(super().create_game(), self.user_defined_fields.get("_hex"))
+        kind = self.user_defined_fields.get("_hex")
+        game = _configure(super().create_game(), kind)
+        if kind == "king":  # Old hands keep the rules in force when dealt.
+            game.hand_types = (_per_deal(_LegacyKingHand),)
+        return game
 
     def create_state(self):
         state = super().create_state()

@@ -115,11 +115,11 @@ onUnmounted(()=>{
       <div class="tip-head"><GiftIcon item="tip"/><strong>打赏红包</strong>
         <small>剩余 {{secondsLeft}}s</small></div>
       <div class="amount">
-        <button type="button" :disabled="limit<1000" :class="{picked:amount===1000}" @click="amount=1000">1,000 分</button>
-        <input type="number" inputmode="numeric" aria-label="自定义打赏分数" placeholder="自定义分数"
+        <button type="button" :disabled="limit<1000" :class="{picked:amount===1000}" @click="amount=1000">1,000 筹码</button>
+        <input type="number" inputmode="numeric" aria-label="自定义打赏金额" placeholder="自定义金额"
           min="1" :max="limit" step="1" v-model.number="amount"/>
       </div>
-      <p>总得分 {{signed(table.me.score)}} · 最多可打赏 {{fmt(limit)}} 分</p>
+      <p>最多可打赏 {{fmt(limit)}} 筹码</p>
       <p v-if="valid && mine && Number(amount)>mine.stack" class="warn">发送后剩余筹码 {{fmt(mine.stack-Number(amount))}}，本手另行结算。</p>
       <div class="profile-actions">
         <button type="button" @click="cancelTip">取消</button>
@@ -132,7 +132,7 @@ onUnmounted(()=>{
           <button type="button" aria-label="取消打赏" @click="cancelTip"><X :size="18"/></button>
         </div>
         <p id="tip-recipient">发给 <bdi>{{player.name}}</bdi></p>
-        <strong id="tip-amount">{{fmt(Number(amount))}} 分</strong>
+        <strong id="tip-amount">{{fmt(Number(amount))}} 筹码</strong>
         <p v-if="mine && Number(amount)>mine.stack" class="warn">发送后剩余筹码 {{fmt(mine.stack-Number(amount))}}，本手另行结算。</p>
         <p>确认后立即扣款 · 剩余 {{secondsLeft}}s</p>
         <div class="profile-actions">
@@ -173,7 +173,9 @@ onUnmounted(()=>{
         </button>
       </template>
     </div>
-    <p class="snow-note" v-if="snow && !tip">投掷冷却 0.5 秒 · 双方各得 10 筹码</p>
+    <p class="snow-note" v-if="snow && !tip">
+      投掷冷却 0.5 秒<template v-if="table?.hex?.snowReward"> · 双方各得 {{table.hex.snowReward}} 筹码</template>
+    </p>
   </section>
 </template>
 <style scoped>

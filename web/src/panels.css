@@ -31,6 +31,12 @@ input:focus{outline:1px solid var(--gold)}
 @keyframes appear{from{opacity:0;transform:translateY(10px) scale(.98)}}
 .dialog-title{border-bottom:1px solid #ffffff1a;padding:15px 20px 15px 24px}
 .dialog-title h2{font-size:19px;font-weight:650;letter-spacing:.04em}
+.rank-tabs{display:flex;flex:none;margin:14px 16px 0;padding:4px;border-radius:12px;background:#06172a}
+.rank-tabs button{flex:1;gap:7px;min-height:38px;border-radius:9px;font-weight:600;color:var(--muted)}
+.rank-tabs button[aria-selected=true]{background:#29445e;color:var(--gold);box-shadow:inset 0 0 0 1px #aecff82e}
+.rank-tabs .gift-icon{width:20px;height:20px}
+.rank-list .row>:not(.clip-name){flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rank-list .row>strong:first-child{width:2ch;text-align:center}
 .scroll{padding:14px 24px 24px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#738195 transparent}
 .scroll p{line-height:1.8;color:#c7d6e7;margin:6px 0 16px}
 .scroll .hint{color:#98b1c9;margin:12px 0}
