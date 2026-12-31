@@ -110,6 +110,11 @@ class Store:
                 amount INTEGER NOT NULL CHECK(amount > 0), created TEXT DEFAULT CURRENT_TIMESTAMP
             );
             CREATE INDEX IF NOT EXISTS tips_by_sender ON tips(sender, amount);
+            CREATE TABLE IF NOT EXISTS ranking_base(
+                player INTEGER PRIMARY KEY, last_hand INTEGER NOT NULL,
+                score INTEGER NOT NULL, hands INTEGER NOT NULL, wins INTEGER NOT NULL,
+                sent INTEGER NOT NULL, times INTEGER NOT NULL
+            );
         """)
         with self.db as db:
             db.execute("BEGIN")
@@ -420,17 +425,34 @@ class Store:
         return [dict(**json.loads(r["summary"]), date=r["ended"].replace(" ", "T")+"Z",
                      mine=json.loads(r["cards"]), delta=r["delta"]) for r in rows]
 
+    def reset_rankings(self):
+        """Start both boards together without changing profiles or tip allowances."""
+        with self.db as db:
+            db.execute("""
+                INSERT OR REPLACE INTO ranking_base(player,last_hand,score,hands,wins,sent,times)
+                SELECT p.id, (SELECT coalesce(max(id),0) FROM hands), p.score, p.hands, p.wins,
+                       coalesce(sum(t.amount),0), count(t.sender)
+                FROM players p LEFT JOIN tips t ON t.sender=p.id
+                GROUP BY p.id""")
+
     def ranking(self):
-        rows = self.db.execute("""SELECT * FROM players p
-                               WHERE score != 0 OR EXISTS (SELECT 1 FROM results r WHERE r.player=p.id)
-                               ORDER BY score DESC, wins DESC,id LIMIT 50""")
-        return [self._player(r).profile() for r in rows]
+        rows = self.db.execute("""
+            SELECT p.*, p.score-coalesce(b.score,0) AS rank_score,
+                   p.hands-coalesce(b.hands,0) AS rank_hands, p.wins-coalesce(b.wins,0) AS rank_wins
+            FROM players p LEFT JOIN ranking_base b ON b.player=p.id
+            WHERE p.score != coalesce(b.score,0) OR EXISTS (
+                SELECT 1 FROM results r WHERE r.player=p.id AND r.hand>coalesce(b.last_hand,0)
+            )
+            ORDER BY rank_score DESC, rank_wins DESC, p.id LIMIT 50""")
+        return [dict(self._player(r).profile(), score=r["rank_score"], hands=r["rank_hands"],
+                     wins=r["rank_wins"]) for r in rows]
 
     def tip_ranking(self):
         rows = self.db.execute("""
-            SELECT p.*, t.sent, t.times FROM players p JOIN (
-                SELECT sender, sum(amount) AS sent, count(*) AS times
-                FROM tips GROUP BY sender
-            ) t ON t.sender=p.id
-            ORDER BY t.sent DESC, p.id LIMIT 50""")
+            SELECT p.*, sum(t.amount)-coalesce(b.sent,0) AS sent,
+                   count(*)-coalesce(b.times,0) AS times
+            FROM players p JOIN tips t ON t.sender=p.id
+            LEFT JOIN ranking_base b ON b.player=p.id
+            GROUP BY p.id HAVING count(*)>coalesce(b.times,0)
+            ORDER BY sent DESC, p.id LIMIT 50""")
         return [dict(self._player(r).profile(), sent=r["sent"], times=r["times"]) for r in rows]

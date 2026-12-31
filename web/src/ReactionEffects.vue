@@ -39,9 +39,9 @@ watch(reaction, event=>{
   const start = portrait(event.sender), end = portrait(event.target)
   if(!start || !end) return
   const sticker = isSticker(event.item)
-  // The server marks only rewarded throws. Don't rely on the table phase: a
-  // delayed event can arrive as the hand settles.
-  const snow = (event.reward ?? 0)>0 && !sticker && event.item!=='tip'
+  // Snow throws keep the light effect after the reward cap (reward=0).
+  // A delayed event can arrive after the table has already settled.
+  const snow = event.reward!=null && !sticker && event.item!=='tip'
   const size = sticker ? Math.min(112,Math.max(66,end.width*1.45)) : Math.max(40,end.width*.9)
   const center = end.left+end.width/2
   const x = sticker ? Math.max(size/2+3,Math.min(innerWidth-size/2-3,center)) : center

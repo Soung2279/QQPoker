@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { BookOpenText, X } from 'lucide-vue-next'
-import { hexCatalog, seconds, table } from './game'
+import { hexCatalog, seconds, table, type HexSummary } from './game'
 import HexEmblem from './HexEmblem.vue'
 import { legacyHexCatalog } from './legacyHexCatalog'
 
-const props = defineProps<{current?:string}>()
+const props = defineProps<{current:HexSummary|null}>()
 const emit = defineEmits<{close:[]}>()
 const modal = ref<HTMLDialogElement>()
 const entries = computed(()=>{
   const pool = hexCatalog.value ?? legacyHexCatalog
-  const active = pool.find(item=>item.id===props.current)
-  return active ? [active,...pool.filter(item=>item!==active)] : pool
+  const active = props.current
+  return active ? [active,...pool.filter(item=>item.id!==active.id)] : pool
 })
 onMounted(()=>modal.value?.showModal())
 onBeforeUnmount(()=>modal.value?.close())
@@ -29,11 +29,11 @@ onBeforeUnmount(()=>modal.value?.close())
         <button aria-label="关闭" @click="emit('close')"><X :size="20"/></button>
       </div>
       <ul class="scroll" tabindex="0" autofocus aria-label="海克斯列表">
-        <li v-for="item in entries" :key="item.id" :class="{current:item.id===current}">
+        <li v-for="item in entries" :key="item.id" :class="{current:item.id===current?.id}">
           <HexEmblem :kind="item.id"/>
           <div>
             <h3>{{item.title}}</h3>
-            <span v-if="item.id===current">本手生效</span>
+            <span v-if="item.id===current?.id">本手生效</span>
             <p>{{item.description}}</p>
           </div>
         </li>

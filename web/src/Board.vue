@@ -40,9 +40,10 @@ const charging = computed(()=>fate.value && !fate.value.done ? fate.value : unde
 const charge = computed(()=>Math.min(100,(fate.value?.total ?? 0)/4000*100)+'%')
 const flexRank = computed(()=>{
   if (props.t.phase==='result') return ''
+  if (activeHex.value==='upgrade') return props.t.hex?.upgradeRank
+  // Older servers still announce fixed ranks until they restart.
   if (activeHex.value==='ace') return 'A'
   if (activeHex.value==='two') return '2'
-  // A running pre-update table can still deal the retired variant until it restarts.
   return !hexCatalog.value && activeHex.value==='king' ? 'K' : ''
 })
 const community = computed(()=>{
@@ -62,7 +63,8 @@ const lone = computed(()=>{
   const hex = props.t.hex
   if (hex?.id!=='lone') return
   const remaining = hex.remaining ?? 10
-  return {remaining,bonus:remaining<2?0:(10-remaining)/8}
+  const heat = remaining<2 ? 0 : (10-remaining)/8
+  return {remaining,heat,percent:hex.lonePercent ?? heat*100}
 })
 const stand = computed(()=>{
   const hex = props.t.hex
@@ -229,7 +231,7 @@ function fold(el:Element, done:()=>void) {
     <DualityFx v-if="celebrating && duality && stage" :root="stage" :board="t.board" :paid-ids="paidIds" @done="celebrating=false"/>
     <VictoryFx v-else-if="celebrating && tier && stage" :root="stage" :tier="tier" @done="celebrating=false"/>
     <div class="rail">
-      <div v-if="lone" class="lone-aura" :style="{'--heat':lone.bonus}" aria-hidden="true"/>
+      <div v-if="lone" class="lone-aura" :style="{'--heat':lone.heat}" aria-hidden="true"/>
       <div v-if="stand" class="stand-aura" :style="{'--heat':stand.heat}" aria-hidden="true"/>
       <div class="felt"><div class="line"></div></div>
     </div>
@@ -273,7 +275,7 @@ function fold(el:Element, done:()=>void) {
         <template v-else>已满级</template>
       </div>
       <div class="pot" v-else-if="t.phase==='play' || opening"><i class="chip gold"/>底池 <b>{{fmt(t.pot)}}</b>
-        <span class="lone-rate" v-if="lone && lone.remaining>1">摊牌 +{{lone.bonus*100}}%</span>
+        <span class="lone-rate" v-if="lone && lone.remaining>1">摊牌 +{{lone.percent}}%</span>
         <span class="stand-rate" v-if="stand?.bonus">摊牌 +{{fmt(stand.bonus)}}</span>
       </div>
       <div class="pot" v-else-if="resolving">摊牌中</div>

@@ -97,7 +97,7 @@ class RoundThreeRewardsTest(unittest.TestCase):
         self.check_saved(h, [289, 391, 98], [238, 289, -102])
 
     def test_duality_counts_only_cards_already_flipped_when_opponent_folds(self):
-        for count, credits in [(0, [0, 0]), (3, [2500, 2000]), (4, [3000, 2000]), (5, [3500, 2000])]:
+        for count, credits in [(0, [0, 0]), (3, [200, 160]), (4, [240, 160]), (5, [280, 160])]:
             with self.subTest(count=count):
                 h = self.deal("duality", [1000] * 2, "AcAd KhKs 2d4h8c9sQs")
                 while len(h.board) < count:
@@ -120,10 +120,10 @@ class RoundThreeRewardsTest(unittest.TestCase):
         h.act("call")
         h.settle(self.store)
         self.assertEqual([a["amount"] for a in h.summary["awards"]], [77, 76, 102])
-        for player, reward in zip(h.players, [3500, 3500, 2000], strict=True):
+        for player, reward in zip(h.players, [280, 280, 160], strict=True):
             self.assertEqual(h.seat_view(player, player.id)["dualReward"], reward)
         self.assertTrue(all("bonus" not in r for r in h.summary["results"]))
-        self.check_saved(h, [3577, 3678, 2098], [26, 76, -102])
+        self.check_saved(h, [357, 458, 258], [26, 76, -102])
 
     def test_duality_black_cards_reward_a_side_winner_despite_net_loss(self):
         h = self.deal("duality", [90, 100, 150], "AhAd KhKd 7c6s 2s4c8s9cQs")
@@ -131,9 +131,9 @@ class RoundThreeRewardsTest(unittest.TestCase):
         h.act("call")
         h.act("call")
         h.settle(self.store)
-        self.assertEqual([r.get("dualReward", 0) for r in h.summary["results"]], [2500, 2500, 0])
+        self.assertEqual([r.get("dualReward", 0) for r in h.summary["results"]], [200, 200, 0])
         self.assertEqual([p.wins for p in h.players], [1, 0, 0])
-        self.check_saved(h, [2770, 2520, 50], [180, -80, -100])
+        self.check_saved(h, [470, 220, 50], [180, -80, -100])
 
     def test_duality_red_cards_include_preflop_fold_and_commit_only_once(self):
         h = self.deal("duality", [1000] * 3, "AcAs KcKs 7c6s 2h4d8h9dQd")
@@ -147,5 +147,5 @@ class RoundThreeRewardsTest(unittest.TestCase):
         self.assertEqual([p.stack for p in h.players], [1000] * 3)
         self.store.db.execute("PRAGMA query_only=OFF")
         h.settle(self.store)
-        self.assertEqual([r["dualReward"] for r in h.summary["results"]], [5000] * 3)
-        self.check_saved(h, [6020, 5980, 6000], [20, -20, 0])
+        self.assertEqual([r["dualReward"] for r in h.summary["results"]], [400] * 3)
+        self.check_saved(h, [1420, 1380, 1400], [20, -20, 0])

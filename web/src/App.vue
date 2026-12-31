@@ -12,6 +12,7 @@ import GiftIcon from './GiftIcon.vue'
 import FramePicker from './FramePicker.vue'
 import GroupChat from './GroupChat.vue'
 import HexBallot from './HexBallot.vue'
+import HexCycle from './HexCycle.vue'
 import HexIntro from './HexIntro.vue'
 import HexCatalog from './HexCatalog.vue'
 import PrismChoice from './PrismChoice.vue'
@@ -144,7 +145,7 @@ onMounted(()=>{
 </script>
 
 <template>
-  <main class="app" :class="{'no-motion':!motion, playing, hex:t?.hexActive}">
+  <main class="app" :class="{'no-motion':!motion, playing, hex:!!t?.hex}">
     <Entry v-if="status==='entry'"/>
     <header v-if="t">
       <div class="identity">
@@ -182,7 +183,8 @@ onMounted(()=>{
       </nav>
     </header>
 
-    <div class="arena" v-if="t">
+    <div class="arena" v-if="t" :class="{'with-cycle':t.hexCycle}">
+      <HexCycle v-if="t.hexCycle" :cycle="t.hexCycle" :active="!!t.hex" :playing="t.phase==='play'"/>
       <Board ref="board" :t="t" @open="open"/>
     </div>
     <GroupChat v-if="showChat" v-model:expanded="chatOpen"/>
@@ -210,7 +212,7 @@ onMounted(()=>{
         <button v-else @click="send(t.queue?'leave':'join')"><Armchair/>{{t.queue?'取消候补':'入座'}}</button>
       </div>
     </footer>
-    <HexCatalog v-if="panel==='catalog' && t && status==='online'" :current="t.hex?.id" @close="open('')"/>
+    <HexCatalog v-if="panel==='catalog' && t && status==='online'" :current="t.hex" @close="open('')"/>
     <Transition name="veil">
       <div class="overlay" v-if="panel && panel!=='catalog' && t" @click.self="open('')">
         <section class="dialog" role="dialog" aria-modal="true" :aria-label="titles[panel]" :key="panel">
@@ -236,7 +238,7 @@ onMounted(()=>{
                 <strong class="value">{{i+1}}</strong><Avatar :avatar="p.avatar" :photo="p.photo" :frame="p.frame" :diamonds="p.diamonds"/><b class="clip-name">{{p.name}}</b>
                 <small>{{p.count}}</small><strong class="push" :class="{value:rankTab==='tips',plus:rankTab==='score'&&p.score>0}">{{p.value}}</strong>
               </div>
-              <p v-if="tipRanking" class="hint">{{rankTab==='tips'?'按累计送出的筹码排名，收到的红包不抵扣。':'得分只随牌局结果变化，收发红包和补充筹码均不计分。'}}</p>
+              <p v-if="tipRanking" class="hint">{{rankTab==='tips'?'按本期累计送出的筹码排名，收到的红包不抵扣。':'只统计本期牌局得分和场次，个人资料保留总成绩。'}}</p>
               <p v-else class="hint">当前牌桌仍使用旧版计分，服务更新后会自动校正红包收支。</p>
             </div>
           </template>
@@ -332,7 +334,7 @@ onMounted(()=>{
               </div>
             </template>
             <template v-else-if="panel==='guide'">
-              <p class="hint">从强到弱排列。{{t.hex?.id==='giant'?'先从三张手牌中选两张，再与公共牌组合。':'用两张手牌与公共牌组合。'}}自动取其中最强的五张。</p>
+              <p class="hint">从强到弱排列。{{t.hex?.id==='giant'?'三张手牌最多用两张，也可以只用公共牌。':'用两张手牌与公共牌组合。'}}自动取其中最强的五张。</p>
               <div v-for="([label,cards],i) in guide" :key="label" class="row">
                 <small>{{i+1}}</small><b>{{label}}</b>
                 <div class="tiny push"><Card v-for="c in cards.split(' ')" :key="c" :code="c"/></div>

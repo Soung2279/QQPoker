@@ -10,15 +10,17 @@ import pokerkit as pk
 
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
 from hex_cards import FATE_TARGETS, HexCards, HexHistory, high_rank
-from hex_rewards import (DUAL_BLACK, DUAL_RED, MAGE_RATE, SNOW_REWARD, WEALTH_CREDIT,
-                         account_payoff, dual_rewards, mage_refund, settlement_bonuses, stand_bonus)
+from hex_rewards import (BASIC_RATE, DUAL_BLACK, DUAL_RED, GIANT_RATE, GLASS_RATE, LONE_STEP,
+                         MAGE_RATE, SNOW_REWARD, SNOW_THROW_LIMIT, STAND_STEP, WEALTH_CREDIT,
+                         account_payoff, dual_rewards, lone_percent, mage_refund, settlement_bonuses,
+                         stand_bonus)
 
 BLINDS = (10, 20)
 HAND_CAP = 3000
 GAME = pk.NoLimitTexasHoldem(tuple(pk.Automation), False, 0, BLINDS, BLINDS[1],
                             mode=pk.Mode.CASH_GAME)
 STREETS = ("翻牌前", "翻牌", "转牌", "河牌")
-FATE_LEVELS = ("随机翻牌", "字母高牌", "一对", "同花", "三条")
+FATE_LEVELS = ("随机翻牌", "两张字母牌和一张数字牌", "一对", "三张同花色", "三条")
 
 
 class HexRule(NamedTuple):
@@ -27,100 +29,114 @@ class HexRule(NamedTuple):
     details: tuple[str, ...]
 
 
-def suit_upgrade(title, rank):
-    return HexRule(title, f"你的手牌 {rank} 可以变成任意花色。摊牌时自动选出最强组合。", (
-        f"只有自己手里的 {rank} 能变花色，公共牌和其他点数保持不变。手里有两张 {rank} 时，两张都能变。",
-        "花色循环仅自己可见。比牌时选最强组合，多个花色同样强则随机定一个；变色后允许出现相同牌面。",
-    ))
-
-
 MAGE_RANGE = f"{MAGE_RATE[0]}%～{MAGE_RATE[1]}%"
+FATE_HIGH, FATE_PAIR, FATE_FLUSH, FATE_TRIPS = FATE_TARGETS
 HEX_POOL = {
-    "basic": HexRule("回归基本功", "翻牌、转牌、河牌各开 1 张。结算后，每人返还本手实际投入的 50%。", (
-        "前三张公共牌随机保留一张作为翻牌，另外两张移出本手。转牌和河牌各开一张。",
-        "仍有四轮下注。摊牌时只有五张牌可用，必须用上自己的两张手牌和全部三张公共牌。",
-        "结算后，无论输赢或是否弃牌，按本手各轮实际投入总额返还 50% 到账户，向下取整，不计分。含盲注，不含未被跟注而退回的筹码。",
+    "basic": HexRule("回归基本功", f"只开 3 张公共牌，返还实际投入的 {BASIC_RATE}%。", (
+        "翻牌、转牌、河牌各开 1 张，仍有 4 轮下注。比牌时，2 张手牌和 3 张公共牌全用上。",
+        f"不管输赢，哪怕弃牌，也能拿回实际投入的 {BASIC_RATE}%。盲注算在内，没人跟注而退回的部分不算。",
+        f"比如你一共下了 301，退回 100，就按剩下的 201 算。结算再返 {201 * BASIC_RATE // 100}，小数舍去。返还只加余额，不加分。",
     )),
-    "refresh": HexRule("终极刷新", "首次行动前有一次机会同时换掉两张手牌。10 秒内未选择则保留原牌。", (
-        "下盲注后有 10 秒做决定。点「刷新」同时换掉两张手牌，每人限一次，不能只换一张。",
-        "新牌从剩余牌堆抽取，不会抽到已发的手牌、换掉的旧牌或预留的五张公共牌。",
-        "点「保留手牌」或超时就保留原牌。所有人选定后开始下注。",
+    "refresh": HexRule("终极刷新", "10 秒内决定：两张手牌全换或全留。", (
+        "想换牌，点手牌旁的「刷新」，两张一起换。每人只能换一次。",
+        "想留牌，点「保留手牌」。10 秒内没选，或正在托管，系统就保留两张原牌。",
+        "新牌从剩下的牌里抽。换掉的牌、别人拿过的牌和预留的公共牌都不会再抽到。",
     )),
-    "prism": HexRule("质变：棱彩阶", "首次下注前，点选 1 张手牌刷新。新牌从额外牌池随机抽取，为 J、Q、K 或 A。", (
-        "发牌后有 10 秒选择。点哪张就换哪张，另一张保留。每人只换一次，超时或暂离托管时由系统随机代选。",
-        "新牌是随机花色的 J、Q、K 或 A，原来的 A 也可能换成 J。",
-        "新牌来自独立牌池，允许重复。例如，两张红桃 A 可以组成一对，也可以一起用于同花。",
-        "仍按常规牌型取最强的五张。五张同点数不会组成新牌型，按四条配最佳踢脚牌比较。",
+    "prism": HexRule("质变：棱彩阶", "必须换 1 张手牌，随机换到 J、Q、K 或 A。", (
+        "点你想换掉的那张牌，另一张保留。10 秒内没选，或正在托管，系统就随机选一张换掉。",
+        "新牌从另一副牌里抽，只有 J、Q、K、A，花色随机。你可能把 A 换成 J，也可能抽回一模一样的牌。",
+        "相同的牌可以一起用。比如两张红桃 A 既能凑一对，也能一起凑同花。凑齐 5 张同点数的牌仍算四条。",
     )),
-    "mage": HexRule("大法师", f"除盲注外，每次投入筹码有 50% 概率返还本次投入的 {MAGE_RANGE}。返还不计分。", (
-        f"下注、跟注、加注和全下时各有 50% 概率返还本次新增投入的 {MAGE_RANGE}，向下取整。盲注和过牌不触发。",
-        f"例如，已下注 100，再加到 300，只按新增的 200 计算，触发时返还 {2 * MAGE_RATE[0]}～{2 * MAGE_RATE[1]} 筹码。",
-        "返还直接记入账户，不减少底池，不计入得分，也不增加本手可用筹码。",
+    "mage": HexRule("大法师", f"每次主动下注，有一半机会返还 {MAGE_RANGE}。", (
+        f"下注、跟注、加注或全下，每次都单独抽一次。抽中的机会是 50%，返还比例在 {MAGE_RANGE} 之间随机选。盲注和过牌不算。",
+        f"只算这次新投的筹码。比如从 100 加到 300，新投了 200，抽中就返 {2 * MAGE_RATE[0]}～{2 * MAGE_RATE[1]}，小数舍去。",
+        "返还的筹码马上存入余额，不加分，也不增加这手还能下的金额。底池里的筹码照常保留。",
     )),
-    "lone": HexRule("孤勇者", "比牌人数越少，底池加成越高。2 人比牌翻倍，10 人无加成。弃牌独赢不加成。", (
-        "按摊牌时未弃牌的人数计算，包含全下玩家。两人加成 100%，每多一人减少 12.5 个百分点。",
-        "例如，三人比牌时底池加成 87.5%，800 筹码变成 1,500。十人比牌或其他人都弃牌时没有加成。",
-        "主池和各边池分别计算加成，向下取整后再分给各池赢家。加成计入得分。",
+    "lone": HexRule("孤勇者", f"摊牌的人越少，底池加成越高。2 人加 {lone_percent(2)}%。", (
+        f"看最后有几个人没弃牌：2 人加 {lone_percent(2)}%，3 人加 {lone_percent(3)}%，每多 1 人少 {LONE_STEP} 个百分点，10 人不加。",
+        "全下的人也算。要是其他人都弃牌，只剩你一个人，就直接拿走原来的底池。",
+        f"比如 3 人摊牌，底池有 100，系统就加 {lone_percent(3)}，赢家拿 {100 + lone_percent(3)}。主池和边池分别加完再分。加成舍去小数，计入得分。",
     )),
-    "blade": HexRule("亮出你的剑", "提前翻开前三张公共牌中的一张，再随机亮出每人一张手牌，全桌可见。", (
-        "首次下注前，随机公开前三张公共牌中的一张，以及每位玩家的一张手牌。彩边标出的牌全桌都能看到。",
-        "预亮不跳过翻牌前的下注。正式翻牌时，已公开的牌留在原位，只再翻开另外两张。",
-        "另一张手牌仍按普通德州规则保密，转牌和河牌照常发放。",
+    "blade": HexRule("亮出你的剑", "先亮 1 张公共牌，每人也亮 1 张手牌。", (
+        "第一次下注前，系统从前 3 张公共牌中随机翻开 1 张，再从每人的手牌中随机亮出 1 张。",
+        "彩边标出的牌全桌可见。你手里没带彩边的那张，只有你自己看得见。",
+        "第一轮下注结束后，只再翻开另外 2 张公共牌。转牌和河牌照常发。",
     )),
-    "wealth": HexRule("来财", "每人额外获得 3,000 临时投注额度，本手最多可用 6,000。结算后失效。", (
-        "在原有带入额上增加 3,000，盲注照扣。例如账户只有 200，本手可用 3,200。",
-        "先用自有额度，净亏损超出原带入额的部分由系统承担。净赢照常入账，得分按实际输赢计算。",
-        "临时额度不能打赏或兑现，结算时收回。下一手按账户余额重新计算额度。",
+    "wealth": HexRule("来财", f"每人临时多 {WEALTH_CREDIT:,} 筹码，只限这手下注。", (
+        f"系统给每人 {WEALTH_CREDIT:,} 临时筹码，加上你带入的筹码，这手最多能下 {HAND_CAP + WEALTH_CREDIT:,}，盲注也算在内。",
+        f"比如你带入 200，就能下 {200 + WEALTH_CREDIT:,}。即使全输，你也只亏 200，多出的 {WEALTH_CREDIT:,} 由系统承担。",
+        "赢的筹码照常到账，得分按实际输赢算。临时筹码不能打赏，这手结束就收回。",
     )),
-    "glass": HexRule("玻璃大炮", "赢得的底池额外增加 30%；没赢到池的人额外损失本手投入的 30%。", (
-        "赢到任一底池：合计实际分得的主池、边池份额，额外奖励 30%。赢得 1,000 就再得 300。",
-        "没有赢到池：按各轮累计投入另扣 30%，包括弃牌前的投入。未被跟注而退回的筹码不算。",
-        "每人只计算一次，向下取整，奖惩计分。账户可扣成负数，补充到正数后才能继续。",
+    "glass": HexRule("玻璃大炮", f"分到底池多拿 {GLASS_RATE}%，没分到多扣投入的 {GLASS_RATE}%。", (
+        f"只要分到筹码，就按你从主池和边池分到的总额再奖 {GLASS_RATE}%。一分没拿到，就按实际投入再扣 {GLASS_RATE}%，弃牌也算。",
+        f"比如两人各下 500。赢家拿走 1,000，再奖 {10 * GLASS_RATE}；输家除了输掉 500，还要再扣 {5 * GLASS_RATE}。",
+        "没人跟注而退回的部分不算。奖惩只算一次，舍去小数，计入得分。余额低于或等于 0 时，要补到正数才能继续。",
     )),
-    "science": HexRule("科学狂人", "五张公共牌要么全是 2～10，要么全是 J、Q、K、A。两种情况各占一半。", (
-        "发牌前以相同概率选定数字组或字母组，再从选中的组里随机抽出五张不同的公共牌。",
-        "手牌从剩下的牌中发放，不受分组限制。翻牌、转牌和河牌仍按正常顺序揭开。",
+    "science": HexRule("科学狂人", "公共牌全是数字或全是字母，手牌不限。", (
+        "5 张公共牌只用一类牌：一半机会全是数字牌（2～10），一半机会全是字母牌（J、Q、K、A）。你的手牌两类都可能有。",
+        "看完前 3 张，就知道后 2 张是哪一类。比如翻出 3、8、10，转牌和河牌就一定也在 2～10 之间。",
     )),
-    "ace": suit_upgrade("升级：A", "A"),
-    "two": suit_upgrade("升级 - 2", "2"),
-    "snow": HexRule("下雪天", f"向其他玩家投掷表情只需冷却 0.5 秒，每次双方各得 {SNOW_REWARD} 筹码，不计分。", (
-        "下注期间，点击本手其他在线玩家的头像，选择「表情」，送鲜花、扔番茄或鸡蛋。",
-        f"每次成功投掷，双方账户各增加 {SNOW_REWARD} 筹码，不计入得分，也不增加本手可用额度。",
-        "自己的表情包和打赏红包仍冷却 1 秒，不触发奖励。结算后恢复普通互动。",
+    "upgrade": HexRule("随机升级", "随机抽一个点数，同点数的手牌能变花色。", (
+        "发牌前，系统从 13 个点数里随机抽一个。每个点数机会相同，全桌用同一个点数。",
+        "只有抽中点数的手牌能变花色，公共牌不变。两张手牌都符合时，可以分别变花色，也可以变得完全一样。",
+        "花色轮换只有自己看得见，不用点牌。摊牌时系统自动选出最强组合，有几种一样强就随机选一种。",
     )),
-    "giant": HexRule("歌利亚巨人", "每人多发一张手牌，三选二自动取最强组合。赢得的底池额外增加 15%。", (
-        "先发两张手牌并预留五张公共牌，再从剩余牌堆给每人补一张彩边手牌。",
-        "系统分别用三种两张手牌组合按普通德州比牌，自动取最强五张。最多用两张手牌，也可以只用公共牌。",
-        "合计分得的主池和边池份额，额外奖励 15%，向下取整并计分。退回的未跟注筹码不参与加成。",
+    "snow": HexRule("下雪天", f"每人前 {SNOW_THROW_LIMIT} 次扔表情，双方各得 {SNOW_REWARD} 筹码。", (
+        "下注期间，点另一位在线参赛玩家的头像 →「表情」，送鲜花、扔番茄或鸡蛋。每 0.5 秒可以扔一次。",
+        f"谁扔就用谁的次数。你扔出的前 {SNOW_THROW_LIMIT} 个表情，每个都让你和对方各得 {SNOW_REWARD} 筹码。换个目标也不会重置次数。",
+        "次数用完还能扔，但不再发奖。别人还有次数，扔给你时你仍能拿奖。奖励只加余额，不加分，也不能在这手用来下注。",
+        "发自己的表情包和打赏都没有奖励，间隔仍是 1 秒。",
     )),
-    "stand": HexRule("屹立不倒", "比牌人数越多，主池奖励越高。2 人奖 200，每多一人再奖 225，10 人奖 2,000。", (
-        "按摊牌时未弃牌的人数计算，包含全下玩家。其他人都弃牌时没有奖励。",
-        "奖励只加到主池一次，再由主池赢家平分，计入得分和牌局记录。边池照常分配。",
+    "giant": HexRule("歌利亚巨人", f"手牌发 3 张，最多用 2 张。分到底池多拿 {GIANT_RATE}%。", (
+        "每人多拿 1 张带彩边的手牌。系统自动帮你凑出最强的 5 张牌。",
+        "3 张手牌最多用 2 张。比如手里有 3 张 A，也只能用其中 2 张。只用 1 张手牌或只用公共牌也可以。",
+        f"你从主池和边池一共分到多少，就按这个数再奖 {GIANT_RATE}%。比如分到 1,000，就多拿 {10 * GIANT_RATE}。退回的筹码不算。奖励舍去小数，计入得分。",
     )),
-    "fate": HexRule("命运之卡牌", "首轮下注后可额外投注，合力决定翻牌：500 高牌、1,000 一对、2,000 同花、4,000 三条。", (
-        "翻牌前仍在场的人从庄家左侧起各选一次，包括全下玩家。可不投、输入金额或一键补到下一档，超时或托管不投。达到 4,000 立即结束。",
-        "从头像旁的剩余余额直扣，不进底池、不计分。普通下注额度不变，后续输牌可能使余额为负。",
-        "按全桌总额达到的最高档发前三张公牌。未满 500 随机发；500 档从 J、Q、K、A 中随机取两种，各有 50% 机会出现，再配一张数字牌，花色不全相同。",
-        "手牌来自公共牌池。五张公牌来自独立的额外牌池，可能和手牌相同；转牌、河牌不受档位限制。",
+    "stand": HexRule("屹立不倒", f"摊牌的人越多，主池奖金越高，最多 {stand_bonus(10):,}。", (
+        f"最后有 2 人没弃牌，主池就加 {stand_bonus(2)} 筹码。每多 1 人再加 {STAND_STEP}。比如 3 人加 {stand_bonus(3)}，10 人加 {stand_bonus(10):,}。",
+        "全下的人也算。要是其他人都弃牌，只剩你一个人，就没有奖金。",
+        "整桌只加这一份奖金。谁赢主池谁拿，多人平分主池就一起分奖金。奖金计入得分，边池没有加成。",
     )),
-    "numbers": HexRule("物理转魔法", "手牌和公共牌全是 2～10 的数字牌，花色随机。", (
-        "只用数字牌，按普通德州规则比牌。先从公共牌池发手牌，再发公牌，牌数不足时从额外牌池补足。",
+    "fate": HexRule("命运之卡牌", "全桌额外投多少，决定前 3 张公共牌怎么发。", (
+        "首轮下注后，没弃牌的人都能选一次，全下也能选。输入金额点「投注」，或点「补」凑到下一档。不想投就点「不投注」。超时或托管默认不投。",
+        "这笔筹码直接从余额扣，不进底池，也不计分。这手还能照常下注，所以输牌后余额可能为负。",
+        "把全桌额外投的筹码加起来，看前 3 张牌：\n"
+        f"不到 {FATE_HIGH:,}：随机发。\n"
+        f"{FATE_HIGH:,}～{FATE_PAIR - 1:,}：2 张不同点数的字母牌加 1 张数字牌，花色不全相同。\n"
+        f"{FATE_PAIR:,}～{FATE_FLUSH - 1:,}：一对加 1 张其他点数的牌。\n"
+        f"{FATE_FLUSH:,}～{FATE_TRIPS - 1:,}：3 张花色相同。\n"
+        f"满 {FATE_TRIPS:,}：立即停止投注，发 3 张同点数的牌。",
+        "公共牌从另一副牌里发，可能和手牌完全一样。最后 2 张随机发，不受投注金额影响。",
     )),
-    "faces": HexRule("魔法转物理", "手牌和公共牌全是 J、Q、K、A，花色随机。", (
-        "先用公共牌池的 16 张字母牌发手牌，再发公牌。牌数不足时从独立的字母牌池补足，可能出现相同牌面。",
-        "仍取最强五张。五张以上同点数不算新牌型，按四条搭配最佳踢脚牌比较。没有其他点数可用时，踢脚牌最小。",
+    "numbers": HexRule("物理转魔法", "只发数字牌：2～10。", (
+        "手牌和公共牌都只发 2 到 10，四种花色都有。这手最大的点数是 10。",
+        "全桌共用这 36 张牌，照常选最强的 5 张比大小。能凑出的最大顺子是 6、7、8、9、10。",
     )),
-    "duality": HexRule("物法皆修", f"每张红色公牌让全员获得 {DUAL_RED:,} 筹码，每张黑色公牌让赢家再得 {DUAL_BLACK} 筹码。", (
-        "结算时只数已翻开的公牌，提前结束也算。每张红桃、方块都奖励本手发到牌的所有人，包括已弃牌者。",
-        "每张黑桃、梅花都奖励分得主池或边池的每位赢家。平分时每人拿足奖励，赢多个池也只算一次。",
-        "奖励直接存入账户，不计入底池和得分。",
+    "faces": HexRule("魔法转物理", "只发字母牌：J、Q、K、A。", (
+        "手牌和公共牌都只有这 4 个点数，凑不出顺子。16 张字母牌发完后，从另一副牌里补，所以可能出现两张完全一样的牌。",
+        "同一点数最多按四条算。比如有 5 张 A、1 张 K 和 1 张 J，系统会用 4 张 A 配 1 张 K。",
+        "如果 7 张牌全是同一个点数，就没有别的牌可配。比四条时，第 5 张按最小算。",
+    )),
+    "duality": HexRule("物法皆修", f"看公共牌：每张红牌人人拿 {DUAL_RED:,}，每张黑牌赢家拿 {DUAL_BLACK}。", (
+        f"结算时只看翻开的公共牌。每张红桃或方片，所有拿到手牌的人各得 {DUAL_RED:,} 筹码，弃牌也有。",
+        f"每张黑桃或梅花，分到主池或边池的人各得 {DUAL_BLACK}。平分也拿全额，一个人赢了多个池只拿一份。",
+        f"比如翻出两红一黑就结束，人人拿 {2 * DUAL_RED:,}，赢家再拿 {DUAL_BLACK}，一共 {2 * DUAL_RED + DUAL_BLACK:,}。奖励只加余额，不加分。",
     )),
 }
 
 
-def hex_info(kind):
+def hex_info(kind, upgrade_rank=None):
     rule = HEX_POOL[kind]
-    return dict(id=kind, title=rule.title, description=rule.description, details=list(rule.details))
+    info = dict(id=kind, title=rule.title, description=rule.description, details=list(rule.details))
+    if kind == "upgrade" and upgrade_rank is not None:
+        rank = "10" if upgrade_rank == "T" else upgrade_rank
+        info.update(upgradeRank=upgrade_rank, title=f"{rule.title}：{rank}",
+                    description=f"手里的 {rank} 可以当任意花色用，公共牌不变。")
+        info["details"][0] = (
+            f"全桌从 13 个点数里等概率抽一个，这手抽中了 {rank}。"
+            f"比如你差一张红桃就能凑同花，手里的黑桃 {rank} 就能当红桃 {rank} 用。"
+        )
+    return info
 
 
 def hand_limit(balance):
@@ -153,7 +169,7 @@ def replay_investments(phh):
 
 
 class Hand:
-    def __init__(self, number, players, dealer, hex_id=None):
+    def __init__(self, number, players, dealer, hex_id=None, *, upgrade_rank=None):
         self.number = number
         self.dealer = dealer
         # First index is SB (BB heads up); the button always goes last.
@@ -164,12 +180,14 @@ class Hand:
         self.cap = HAND_CAP + credit
         stacks = [hand_limit(p.stack) + credit for p in self.players]
         self.hex_id = hex_id
-        self.deck = HexCards(hex_id, GAME, stacks) if hex_id else None
+        self.deck = HexCards(hex_id, GAME, stacks, upgrade_rank=upgrade_rank) if hex_id else None
+        self.mechanism = hex_info(hex_id, self.deck.upgrade_rank) if self.deck else None
         self.opening = bool(self.deck)
         self.redraws = {p.id: "pending" for p in players} if hex_id in ("refresh", "prism") else {}
         self.refunds = {}
         self.last_refund = {}
         self.snow_rewards = {}
+        self.snow_throws_left = {p.id: SNOW_THROW_LIMIT for p in players} if hex_id == "snow" else {}
         self.fate_queue = []
         self.fate_paid = {}
         if self.deck:
@@ -180,7 +198,7 @@ class Hand:
             self.cards = {p.id: [] for p in players}
         self.folded = set()
         self.actions = {}
-        self.log = [f"海克斯 · {HEX_POOL[hex_id].title}"] if hex_id else []
+        self.log = [f"海克斯 · {self.mechanism['title']}"] if self.mechanism else []
         self.version = 1
         self.summary = None
         self.best = {}
@@ -200,13 +218,15 @@ class Hand:
     def hex_view(self):
         if not self.deck:
             return None
-        info = hex_info(self.hex_id)
+        info = self.mechanism.copy()
         if self.deck.flop_index is not None:
             info["flopIndex"] = self.deck.flop_index
         if self.hex_id == "blade":
             info["flopCard"] = self.deck.board5[self.deck.flop_index]
         if self.hex_id in ("lone", "stand"):
             info["remaining"] = self.remaining
+        if self.hex_id == "lone":
+            info["lonePercent"] = lone_percent(self.remaining)
         if self.hex_id == "stand":
             info["standBonus"] = stand_bonus(self.remaining)
         if self.fate_queue or self.fate_paid:
@@ -246,7 +266,7 @@ class Hand:
             # One turn per live seat, including players all-in with their normal stack.
             self.fate_queue = [p for p in self.players if p.id not in self.folded]
             self.actions.clear()
-            self.log.append("命运投注  ·  目标 500 / 1,000 / 2,000 / 4,000")
+            self.log.append("命运投注  ·  目标 " + " / ".join(f"{n:,}" for n in FATE_TARGETS))
 
     def fate_limit(self):
         player = self.fate_queue[0]
@@ -423,7 +443,7 @@ class Hand:
                 log.append(f"{p.name}  来财 · 系统承担 {result['covered']} 筹码")
             # Unlike mage credits, this refund has not yet reached the account.
             # Commit it with the hand, without changing the pots or score.
-            if self.hex_id == "basic" and (refund := invested[i] // 2):
+            if self.hex_id == "basic" and (refund := invested[i] * BASIC_RATE // 100):
                 result["refund"] = refund
                 result["stack"] += refund
                 log.append(f"{p.name}  本手投入 {invested[i]}，回归基本功返还 {refund} 筹码（不计分）")
@@ -440,8 +460,10 @@ class Hand:
             results.append(result)
         summary = dict(hand=self.number, board=self.board, results=results, awards=awards,
                        log=log, dealer=self.dealer.id, small_blind=BLINDS[0])
-        if self.hex_id:
-            summary["hex"] = dict(id=self.hex_id, title=HEX_POOL[self.hex_id].title)
+        if self.mechanism:
+            summary["hex"] = dict(id=self.hex_id, title=self.mechanism["title"])
+            if self.deck.upgrade_rank is not None:
+                summary["hex"]["upgradeRank"] = self.deck.upgrade_rank
         phh = self.deck.phh() if self.deck else pk.HandHistory.from_game_state(GAME, s).dumps()
         store.save(summary, phh, self.cards)
         self.log = log

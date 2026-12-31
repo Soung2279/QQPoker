@@ -4,11 +4,17 @@ import random
 from collections import defaultdict
 
 
-WEALTH_CREDIT = 3000
-SNOW_REWARD = 50
-MAGE_RATE = (30, 50)
-DUAL_RED = 1000
-DUAL_BLACK = 500
+# Rates are integer percentages; the rules shown to players use these too.
+BASIC_RATE = 50
+MAGE_RATE = (20, 40)
+LONE_STEP = 11
+WEALTH_CREDIT = 750
+GLASS_RATE = 30
+SNOW_REWARD = 2
+SNOW_THROW_LIMIT = 25
+GIANT_RATE = 15
+STAND_BASE, STAND_STEP = 200, 225
+DUAL_RED, DUAL_BLACK = 80, 40
 
 
 def account_payoff(hand, index: int) -> int:
@@ -30,9 +36,13 @@ def mage_refund(amount: int) -> int:
     return amount * random.randint(*MAGE_RATE) // 100
 
 
+def lone_percent(remaining: int) -> int:
+    return (10 - remaining) * LONE_STEP if 2 <= remaining < 10 else 0
+
+
 def stand_bonus(remaining: int) -> int:
     """Fixed showdown prize, once per hand regardless of the number of pots."""
-    return min(2000, 200 + 225 * (remaining - 2)) if remaining >= 2 else 0
+    return STAND_BASE + STAND_STEP * (min(remaining, 10) - 2) if remaining >= 2 else 0
 
 
 def dual_rewards(hand, awards: list[dict]) -> dict[int, int]:
@@ -63,7 +73,8 @@ def _boost_pot(winners: list[dict], extra: int) -> dict[int, int]:
 
 def lone_bonus(awards: list[dict], remaining: int) -> dict[int, int]:
     """Re-split each boosted pot in place; return changes to PokerKit payoffs."""
-    if not 2 <= remaining < 10:
+    rate = lone_percent(remaining)
+    if not rate:
         return {}
     pools = defaultdict(list)
     for award in awards:
@@ -71,7 +82,7 @@ def lone_bonus(awards: list[dict], remaining: int) -> dict[int, int]:
     bonuses = defaultdict(int)
     for winners in pools.values():
         total = sum(w["amount"] for w in winners)
-        extra = total * (10 - remaining) // 8
+        extra = total * rate // 100
         for pid, delta in _boost_pot(winners, extra).items():
             bonuses[pid] += delta
     return {pid: delta for pid, delta in bonuses.items() if delta}
@@ -85,7 +96,7 @@ def settlement_bonuses(hand, awards: list[dict], invested: list[int]) -> dict[in
         return _boost_pot([w for w in awards if w["pool"] == 0], stand_bonus(hand.remaining))
     if hand.hex_id not in ("glass", "giant"):
         return {}
-    rate = 30 if hand.hex_id == "glass" else 15
+    rate = GLASS_RATE if hand.hex_id == "glass" else GIANT_RATE
     by_player = defaultdict(list)
     for award in awards:
         by_player[award["id"]].append(award)

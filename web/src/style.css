@@ -84,6 +84,10 @@ footer{background:linear-gradient(0deg,#061124f5,#091a30d9);border-top:1px solid
 
 /* The cloth and rail use independent insets so the seat anchors follow the outside edge. */
 .arena{display:grid;place-items:center;min-height:0;position:relative;user-select:none}
+.app .arena.with-cycle{--cycle-top:0px;padding-top:calc(var(--cycle-top) + 32px)}
+@media(max-width:760px),(max-aspect-ratio:10/11){
+  .app .arena.with-cycle{--cycle-top:35px;padding-top:calc(var(--cycle-top) + 28px)}
+}
 .poker-table{width:min(77vw,138vh,1340px);height:min(72%,45vw,680px);position:relative;
   --rim:clamp(15px,min(2.2vw,3.45vh),32px);--curve:999px;--stroke:1.6px;
   --scale:min(1.16px,.13vh,.091vw);

@@ -27,17 +27,19 @@ export interface HexSummary {
   id: string; title: string; description: string
 }
 export interface Hex extends HexSummary {
-  id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'|'wealth'|'glass'|'science'|'ace'|'two'|'snow'|'giant'
+  id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'|'wealth'|'glass'|'science'|'upgrade'|'snow'|'giant'
     | 'stand'|'fate'|'numbers'|'faces'|'duality'
-    | 'king' // Historical hands and pre-catalog servers only.
+    | 'ace'|'two'|'king' // Historical hands and older servers only.
   details?: string[]
-  flopIndex?: number; flopCard?: string; remaining?: number; snowReward?: number
-  standBonus?: number
+  upgradeRank?: string
+  flopIndex?: number; flopCard?: string; remaining?: number
+  snowReward?: number; snowThrowsLeft?: number
+  lonePercent?: number; standBonus?: number
   fate?: {total:number; target:number|null; level:number; done:boolean; max?:number}
 }
 export interface Round {
   hand: number; board: string[]; mine: string[]; log: string[]; delta: number; date: string
-  hex?: Pick<Hex,'id'|'title'>
+  hex?: Pick<Hex,'id'|'title'|'upgradeRank'>
   results: {
     id: number; name: string; cards: string[]; rank: string; delta: number
     bonus?: number; refund?: number; covered?: number; snowReward?: number; dualReward?: number; fatePaid?: number
@@ -46,7 +48,8 @@ export interface Round {
 export interface EventRow { id: number; text: string; kind: string; time: number }
 export interface HexVote {
   id: string; target: boolean; solo: boolean; voters: {id:number; agree:boolean|null}[]
-  outcome: 'passed'|'veto'|'timeout'|null; veto: string|null
+  round?: number
+  outcome: 'passed'|'rejected'|'tie'|'timeout'|null
 }
 export interface Snapshot {
   ownedFrames?: Frame[]
@@ -59,6 +62,7 @@ export interface Snapshot {
   tipLimit: number; tipBusy: boolean; tip: {target:number;token:string;expires:number}|null
   actor: number|null; phase: 'idle'|'play'|'starting'|'voting'|'reveal'|'intro'|'opening'|'result'; street: string
   hexVote: HexVote|null; hexActive: boolean; hex: Hex|null
+  hexCycle?: {normalHands:number; remaining:number}|null
   hexVotePending: boolean; canRequestHexVote: boolean
   legal: null|{call: number; min: number|null; max: number|null; matched: number; fold: boolean}
   board: string[]; pot: number; events: EventRow[]; blinds: number[]; deadline: number; now: number

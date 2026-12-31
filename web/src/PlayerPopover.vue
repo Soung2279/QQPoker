@@ -173,8 +173,13 @@ onUnmounted(()=>{
         </button>
       </template>
     </div>
-    <p class="snow-note" v-if="snow && !tip">
-      投掷冷却 0.5 秒<template v-if="table?.hex?.snowReward"> · 双方各得 {{table.hex.snowReward}} 筹码</template>
+    <p class="snow-note" v-if="snow && !tip && table?.hex">
+      每 0.5 秒可扔一次
+      <template v-if="table.hex.snowThrowsLeft===0"><br>这手的奖励次数已用完，还能继续扔</template>
+      <template v-else-if="table.hex.snowReward">
+        · 双方各得 {{table.hex.snowReward}} 筹码
+        <template v-if="table.hex.snowThrowsLeft!=null"><br>这手还剩 {{table.hex.snowThrowsLeft}} 次奖励</template>
+      </template>
     </p>
   </section>
 </template>

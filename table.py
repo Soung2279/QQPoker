@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from astrbot_plugin_qqpoker.records import highlights
 from hand import BLINDS, HAND_CAP, HEX_POOL, Hand, hand_limit, hex_info
+from hex_cards import RANKS
 from hex_rewards import SNOW_REWARD
 from store import FRAME_PRICES, NAMES, REFILL, WEEK, Player, refill_day, weekly_settlement_time
 
@@ -24,6 +25,7 @@ TIP_SELECTION_SECONDS = 30
 TIP_ANIMATION_SECONDS = 2.3
 VOTE_SECONDS = 15
 REVEAL_SECONDS = 2
+HEX_NORMAL_HANDS = 3
 INTRO_SECONDS = 4
 OPENING_SECONDS = 3
 REFRESH_SECONDS = 10
@@ -35,15 +37,16 @@ class HexVote:
     target: bool
     roster: set[int]
     voters: list[int]
+    round: int = 1
     votes: dict[int, bool] = field(default_factory=dict)
     outcome: str | None = None
-    veto: str | None = None
 
 
 @dataclass
 class HexIntro:
     roster: set[int]
     selected: str
+    upgrade_rank: str | None = None
 
 
 class RejoinRequired(Exception):
@@ -57,6 +60,7 @@ class Table:
         self.number = store.last_hand()
         self.hand: Hand | None = None
         self.hex_active = False
+        self.hex_remaining = HEX_NORMAL_HANDS
         self.last_hex: str | None = None
         self.hex_vote_pending = False
         self.vote: HexVote | None = None
@@ -298,13 +302,7 @@ class Table:
             return  # Finish the reveal before rechecking the frozen roster.
         if self.hex_vote_pending and not self.settling:
             self.hex_vote_pending = False
-            ready = self.ready()
-            voters = self.voter_ids(ready)
-            if voters:
-                self.cancel_tip()
-                self.vote = HexVote(secrets.token_hex(8), not self.hex_active,
-                                    {p.id for p in ready}, voters)
-                self.deadline = time.time() + VOTE_SECONDS
+            if self.open_vote(self.ready(), not self.hex_active):
                 return
         vote = self.vote
         if vote:
@@ -312,10 +310,7 @@ class Table:
             # Keep cast votes across reconnects, but only count live voters.
             vote.voters = self.voter_ids(self.candidates())
             if vote.voters and not self.settling:
-                if time.time() >= self.deadline:
-                    self.resolve_vote("timeout")
-                elif all(vote.votes.get(pid) for pid in vote.voters):
-                    self.resolve_vote("passed")
+                self.tally_vote()
                 return
             self.vote = None
             self.deadline = 0
@@ -323,6 +318,17 @@ class Table:
             self.deadline = 0
         elif not self.deadline:
             self.deadline = time.time() + 3
+
+    def open_vote(self, ready, target, *, previous=None):
+        voters = self.voter_ids(ready)
+        if not voters:
+            return False
+        self.cancel_tip()
+        roster = previous.roster if previous else {p.id for p in ready}
+        self.vote = HexVote(secrets.token_hex(8), target, roster, voters,
+                            round=previous.round + 1 if previous else 1)
+        self.deadline = time.time() + VOTE_SECONDS
+        return True
 
     def request_hex_vote(self, p, data):
         number = data.get("hand", self.number)
@@ -347,30 +353,42 @@ class Table:
         if type(agree) is not bool:
             raise ValueError("请选择同意或拒绝")
         vote.votes[p.id] = agree
-        if not agree:
-            self.resolve_vote("veto", p.name)
-        elif all(vote.votes.get(pid) for pid in vote.voters):
-            self.resolve_vote("passed")
+        self.tally_vote()
 
-    def resolve_vote(self, outcome, veto=None):
-        self.vote.outcome = outcome
-        self.vote.veto = veto
-        self.deadline = time.time() + REVEAL_SECONDS
-        if outcome == "passed":
-            self.hex_active = self.vote.target
+    def tally_vote(self):
+        vote = self.vote
+        ballots = [vote.votes.get(pid) for pid in vote.voters]
+        now = time.time()
+        if None in ballots and now < self.deadline:
+            return
+        yes, no = ballots.count(True), ballots.count(False)
+        self.deadline = now + REVEAL_SECONDS
+        result = f"同意 {yes} 票，拒绝 {no} 票"
+        if yes > no:
+            vote.outcome = "passed"
+            self.hex_active = vote.target
+            self.hex_remaining = HEX_NORMAL_HANDS
             if self.hex_active:
                 for p in self.people():
                     if p.bot:
                         self.leave(p)
-            self.notice("全票通过 · " + ("海克斯模式开启" if self.hex_active else "已切回普通德州"))
+            self.notice(result + " · " + ("海克斯模式开启" if self.hex_active else "已切回普通德州"))
+        elif yes == no and yes:
+            vote.outcome = "tie"
+            self.notice(result + " · 平票，重新投票")
         else:
-            reason = f"{veto} 投了否决票" if veto else "投票超时，未全票通过"
-            self.notice(f"{reason} · 继续" + ("海克斯模式" if self.hex_active else "普通德州"))
+            vote.outcome = "rejected" if no else "timeout"
+            reason = result if no else "无人投票"
+            self.notice(reason + " · 继续" + ("海克斯模式" if self.hex_active else "普通德州"))
 
     def start(self):
         """Advance from countdown, vote reveal or introduction to the next hand."""
         ready = self.candidates()
+        if self.vote and self.vote.outcome == "tie" and not self.settling:
+            if self.open_vote(ready, self.vote.target, previous=self.vote):
+                return
         selected = self.intro.selected if self.intro else None
+        upgrade_rank = self.intro.upgrade_rank if self.intro else None
         self.vote = None
         self.intro = None
         self.deadline = 0
@@ -378,17 +396,18 @@ class Table:
             self.schedule()
             return
         self.cancel_tip()
-        if self.hex_active and not selected:
+        if self.hex_active and self.hex_remaining == 0 and not selected:
             choices = tuple(kind for kind in HEX_POOL if kind != self.last_hex)
             selected = random.choice(choices or tuple(HEX_POOL))
-            self.intro = HexIntro({p.id for p in ready}, selected)
+            upgrade_rank = random.choice(RANKS) if selected == "upgrade" else None
+            self.intro = HexIntro({p.id for p in ready}, selected, upgrade_rank)
             self.deadline = time.time() + INTRO_SECONDS
-            self.notice(f"本手海克斯 · {HEX_POOL[selected].title}")
+            self.notice(f"本手海克斯 · {hex_info(selected, upgrade_rank)['title']}")
             return
         self.dealer = next((self.dealer + i) % SEATS for i in range(1, SEATS+1)
                            if self.seats[(self.dealer + i) % SEATS] in ready)
         self.number += 1
-        self.hand = Hand(self.number, ready, self.seats[self.dealer], selected)
+        self.hand = Hand(self.number, ready, self.seats[self.dealer], selected, upgrade_rank=upgrade_rank)
         # A cancelled introduction never counts as a played hex hand.
         if selected:
             self.last_hex = selected
@@ -421,6 +440,9 @@ class Table:
         h = self.hand
         if not h.state.status:
             h.settle(self.store)
+            # Count settled hands only. A cancelled introduction is still due.
+            if self.hex_active:
+                self.hex_remaining = HEX_NORMAL_HANDS if h.hex_id else self.hex_remaining - 1
             self.settle_diamonds(time.time())
             winners = [r for r in h.summary["results"] if r["delta"] > 0]
             self.streaks = {r["id"]: self.streaks.get(r["id"], 0) + 1 for r in winners}
@@ -538,7 +560,7 @@ class Table:
         deadline = self.action_deadline()
         if deadline and now >= deadline:
             if self.vote and not self.vote.outcome:
-                self.resolve_vote("timeout")
+                self.tally_vote()
             elif not self.hand:
                 self.start()
             elif self.hand.opening:
@@ -639,16 +661,18 @@ class Table:
             self.notice(f"{p.name} 向 {recipient.name} 打赏了 {amount:,} 筹码", "tip")
             self.schedule()
         elif throwing and self.snowing:
-            # Both parties are seated participants: check_access and the
-            # target check above exclude spectators and managed seats.
-            try:
-                self.store.snow_reward(p, recipient, SNOW_REWARD)
-            except sqlite3.Error:
-                raise ValueError("互动奖励写入失败，表情未发送，请重试") from None
-            rewards = self.hand.snow_rewards
-            for pid in (p.id, target):
-                rewards[pid] = rewards.get(pid, 0) + SNOW_REWARD
-            event["reward"] = SNOW_REWARD
+            # A zero reward still marks a snow throw for cooldown and animation.
+            event["reward"] = 0
+            if self.hand.snow_throws_left[p.id]:
+                try:
+                    self.store.snow_reward(p, recipient, SNOW_REWARD)
+                except sqlite3.Error:
+                    raise ValueError("互动奖励写入失败，表情未发送，请重试") from None
+                self.hand.snow_throws_left[p.id] -= 1
+                rewards = self.hand.snow_rewards
+                for pid in (p.id, target):
+                    rewards[pid] = rewards.get(pid, 0) + SNOW_REWARD
+                event["reward"] = SNOW_REWARD
         delay = SNOW_SECONDS if "reward" in event else REACTION_SECONDS
         now, sent = time.monotonic(), time.time()
         self.reaction_until = {k: v for k, v in self.reaction_until.items() if v[1] > now}
@@ -772,6 +796,8 @@ class Table:
                        expires=time.time() + self.tip_until - time.monotonic())
         phase = ("result" if h.summary else "play") if h else "starting" if self.deadline else "idle"
         mechanism = h.hex_view() if h else None
+        if self.snowing and not watching:
+            mechanism["snowThrowsLeft"] = h.snow_throws_left[p.id]
         if h and h.fate_queue and h.actor == p and not self.managed(p):
             mechanism["fate"]["max"] = h.fate_limit()
         if h and h.opening:
@@ -779,11 +805,11 @@ class Table:
         ballot = None
         if self.intro:
             phase = "intro"
-            mechanism = hex_info(self.intro.selected)
+            mechanism = hex_info(self.intro.selected, self.intro.upgrade_rank)
         elif self.vote:
             vote = self.vote
             phase = "reveal" if vote.outcome else "voting"
-            ballot = dict(id=vote.id, target=vote.target, outcome=vote.outcome, veto=vote.veto,
+            ballot = dict(id=vote.id, target=vote.target, outcome=vote.outcome, round=vote.round,
                           solo=sum(not v.bot for v in self.candidates()) < 2,
                           voters=[dict(id=pid, agree=vote.votes.get(pid)) for pid in vote.voters])
         return dict(type="table", me=p.profile(), seats=seats, hand=self.number, blinds=BLINDS,
@@ -797,6 +823,7 @@ class Table:
                     reactionReadyAt=now + (throw - mono) if throw > mono else 0,
                     reactionOtherReadyAt=now + (other - mono) if other > mono else 0,
                     phase=phase, hexVote=ballot, hexActive=self.hex_active, hex=mechanism,
+                    hexCycle=dict(normalHands=HEX_NORMAL_HANDS, remaining=self.hex_remaining) if self.hex_active else None,
                     hexVotePending=self.hex_vote_pending, canRequestHexVote=self.can_request_hex_vote(p),
                     queue=self.queue.index(p)+1 if p in self.queue else 0,
                     now=now, deadline=self.action_deadline(), events=list(self.events),

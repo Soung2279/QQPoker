@@ -11,7 +11,7 @@ const legal = computed(()=>table.value?.legal)
 const fate = computed(()=>{
   const round = table.value?.hex?.fate
   if (round?.max == null || round.done || !round.target) return
-  return {max:round.max, gap:round.target-round.total, goal:['高牌','一对','同花','三条'][round.level]}
+  return {max:round.max, gap:round.target-round.total, goal:['两张字母牌','一对','三张同花色','三条'][round.level]}
 })
 const stake = ref('')
 const validStake = computed(()=>/^[0-9]+$/.test(stake.value) && +stake.value>0 && +stake.value<=(fate.value?.max ?? 0))
@@ -56,14 +56,14 @@ function move(action:string, amount?:number) {
     <form v-else-if="fate" class="fate-actions" aria-label="命运投注" @submit.prevent="move('invest',+stake)">
       <div id="fate-note">
         <b>{{fate.max?`最多投 ${fmt(fate.max)}`:'余额不足'}}</b>
-        <span>账户直扣 · 不占本手额度</span>
+        <span>直接扣余额 · 不进底池</span>
       </div>
       <button type="button" class="secondary" :disabled="pending" @click="move('pass')">不投注</button>
       <input v-model="stake" type="text" inputmode="numeric" autocomplete="off" placeholder="金额"
         :disabled="pending || !fate.max" aria-label="命运投注金额" aria-describedby="fate-note" :aria-invalid="!!stake && !validStake"/>
       <button type="submit" class="call" :disabled="pending || !validStake">投注</button>
       <button type="button" class="primary" :disabled="pending || fate.gap>fate.max"
-        aria-label="补到当前最高等级" @click="move('fill')">
+        :aria-label="`补 ${fmt(fate.gap)} 到下一档：${fate.goal}`" @click="move('fill')">
         补 {{fmt(fate.gap)}}<small>{{fate.goal}}</small>
       </button>
     </form>

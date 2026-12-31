@@ -116,19 +116,13 @@ class _UpgradedHand(PrismHand):
         return cls.options(pk.Card.clean(hole_cards), pk.Card.clean(board_cards))[0]
 
 
-class _AceHand(_UpgradedHand):
-    target = pk.Rank.ACE
-    faces = pk.Card.clean("AcAdAhAs")
+def _upgrade_hand(rank):
+    # Bind the target to this evaluator, never to a shared game or base class.
+    class Upgrade(_UpgradedHand):
+        target = pk.Rank(rank)
+        faces = pk.Card.clean("".join(rank + suit for suit in SUITS))
 
-
-class _TwoHand(_UpgradedHand):
-    target = pk.Rank.DEUCE
-    faces = pk.Card.clean("2c2d2h2s")
-
-
-class _LegacyKingHand(_UpgradedHand):
-    target = pk.Rank.KING
-    faces = pk.Card.clean("KcKdKhKs")
+    return Upgrade
 
 
 class _GiantHand(pk.StandardHighHand):
@@ -141,7 +135,7 @@ class _GiantHand(pk.StandardHighHand):
         return max(pk.StandardHighHand.from_game(pair, board) for pair in combinations(holes, 2))
 
 
-UPGRADES = {"ace": _AceHand, "two": _TwoHand}
+LEGACY_UPGRADES = {"ace": "A", "two": "2", "king": "K"}
 
 
 def _per_deal(hand_type):
@@ -166,7 +160,7 @@ def high_rank(cards, board, hand_type=pk.StandardHighHand):
     return rank, list(map(repr, high.cards))
 
 
-def _configure(game, kind):
+def _configure(game, kind, upgrade_rank=None):
     if kind == "basic":
         pre, flop, turn, river = game.streets
         game.streets = pre, replace(flop, board_dealing_count=1), turn, river
@@ -174,8 +168,8 @@ def _configure(game, kind):
         game.hand_types = (PrismHand,)
     elif kind in ("fate", "faces"):
         game.hand_types = (_per_deal(PrismHand),)
-    elif kind in UPGRADES:
-        game.hand_types = (_per_deal(UPGRADES[kind]),)
+    elif kind == "upgrade":
+        game.hand_types = (_per_deal(_upgrade_hand(upgrade_rank)),)
     elif kind == "giant":
         pre, *rest = game.streets
         game.streets = (replace(pre, hole_dealing_statuses=(False,) * 3), *rest)
@@ -188,10 +182,9 @@ class HexHistory(pk.HandHistory):
 
     def create_game(self):
         kind = self.user_defined_fields.get("_hex")
-        game = _configure(super().create_game(), kind)
-        if kind == "king":  # Old hands keep the rules in force when dealt.
-            game.hand_types = (_per_deal(_LegacyKingHand),)
-        return game
+        if kind in LEGACY_UPGRADES:
+            return _configure(super().create_game(), "upgrade", LEGACY_UPGRADES[kind])
+        return _configure(super().create_game(), kind, self.user_defined_fields.get("_upgrade_rank"))
 
     def create_state(self):
         state = super().create_state()
@@ -205,9 +198,13 @@ class HexHistory(pk.HandHistory):
 class HexCards:
     """Reserve cards before activating PokerKit's first betting round."""
 
-    def __init__(self, kind, game, stacks):
+    def __init__(self, kind, game, stacks, *, upgrade_rank=None):
         self.kind = kind
-        self.game = _configure(copy(game), kind)
+        # Tables announce the rank before dealing. Standalone deals draw it here.
+        self.upgrade_rank = None
+        if kind == "upgrade":
+            self.upgrade_rank = random.choice(RANKS) if upgrade_rank is None else upgrade_rank
+        self.game = _configure(copy(game), kind, self.upgrade_rank)
         # Stop after blinds even when every player is all-in: they still
         # get their refresh window before any board or showdown is run.
         self.game.automations = tuple(a for a in game.automations if a != pk.Automation.HOLE_DEALING)
@@ -319,12 +316,12 @@ class HexCards:
 
     def resolve(self):
         """Freeze one random best suit assignment per showdown, never on a fold."""
-        if self.kind not in UPGRADES or self.resolved or self.state.status:
+        if self.upgrade_rank is None or self.resolved or self.state.status:
             return
         board = tuple(self.state.get_board_cards(0))
         if len(board) != 5:
             return
-        upgrade = UPGRADES[self.kind]
+        upgrade = self.game.hand_types[0]
         for op in self.state.operations:
             if isinstance(op, pk.HoleCardsShowingOrMucking):
                 cards = self.cards[op.player_index]
@@ -340,6 +337,8 @@ class HexCards:
 
     def phh(self):
         extras = {}
+        if self.upgrade_rank is not None:
+            extras["_upgrade_rank"] = self.upgrade_rank
         state = self.state
         if self._extra_slots:
             extras["_extras"] = "".join(

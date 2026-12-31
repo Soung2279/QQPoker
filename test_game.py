@@ -64,8 +64,12 @@ class TableTest(unittest.TestCase):
         self.assertFalse(poll["hexVotePending"])
         self.assertFalse(poll["canRequestHexVote"])
         self.assertCountEqual([v["id"] for v in poll["hexVote"]["voters"]], [a.id, b.id, late.id])
-        t.command(b, dict(type="hexVote", voteId=poll["hexVote"]["id"], agree=False))
-        self.assertEqual(t.view(a)["hexVote"]["veto"], b.name)
+        vote = dict(type="hexVote", voteId=poll["hexVote"]["id"])
+        t.command(b, vote | dict(agree=False))
+        self.assertEqual(t.view(a)["phase"], "voting")
+        t.command(a, vote | dict(agree=True))
+        t.command(late, vote | dict(agree=False))
+        self.assertEqual(t.view(a)["hexVote"]["outcome"], "rejected")
         self.assertFalse(t.hex_active)
         t.deadline = 1
         t.tick()
@@ -117,15 +121,10 @@ class TableTest(unittest.TestCase):
         self.assertEqual((a.stack, b.stack, t.dealer), (1000, 1000, -1))
         t.deadline = 1
         t.tick()
-        self.assertEqual(t.view(a)["phase"], "intro")
-        self.assertFalse(t.view(a)["canRequestHexVote"])
-        self.assertIsNone(t.hand)
-        self.assertEqual((a.stack, b.stack, t.dealer), (1000, 1000, -1))
-        t.deadline = 1
-        t.tick()
-        self.assertEqual(t.view(a)["phase"], "opening")
-        t.deadline = 1
-        t.tick()
+        self.assertEqual(t.view(a)["phase"], "play")
+        self.assertIsNone(t.view(a)["hex"])
+        self.assertEqual(t.view(a)["hexCycle"], dict(normalHands=3, remaining=3))
+        self.assertEqual(t.view(late)["hexCycle"], t.view(a)["hexCycle"])
         self.assertCountEqual(t.hand.players, [a, b])
         self.assertIs(t.hand.dealer, a)
         self.assertTrue(t.view(late)["hexActive"])
@@ -144,15 +143,90 @@ class TableTest(unittest.TestCase):
         self.assertIn(late.id, t.vote.voters)
         with self.assertRaises(ValueError):
             t.command(a, vote)
-        t.command(late, vote | dict(voteId=t.vote.id, agree=False))
-        self.assertEqual(t.view(b)["hexVote"]["veto"], late.name)
+        back = vote | dict(voteId=t.vote.id)
+        t.command(late, back | dict(agree=False))
+        t.command(a, back)
+        t.command(b, back | dict(agree=False))
+        self.assertEqual(t.view(b)["hexVote"]["outcome"], "rejected")
         t.deadline = 1
         t.tick()
         self.assertTrue(t.hex_active)
-        self.assertEqual(t.view(a)["phase"], "intro")
-        t.deadline = 1
-        t.tick()
+        self.assertEqual(t.view(a)["phase"], "play")
+        self.assertEqual(t.view(a)["hexCycle"]["remaining"], 2)
         self.assertIn(late, t.hand.players)
+
+    def test_majority_in_both_directions_even_if_first_vote_is_no(self):
+        t = self.table
+        a, b, c = [self.add() for _ in range(3)]
+        t.command(a, dict(type="addBot"))
+        for target in (True, False):
+            t.command(a, dict(type="requestHexVote", target=target))
+            if t.hand:
+                while t.hand.actor:
+                    t.act("fold")
+                t.finish()
+            vote = dict(type="hexVote", voteId=t.vote.id)
+            self.assertEqual(t.vote.round, 1)
+            t.command(c, vote | dict(agree=False))
+            self.assertIsNone(t.vote.outcome)
+            self.assertEqual(t.view(a)["hexVote"], t.view(c)["hexVote"])
+            self.assertFalse(next(row["agree"] for row in t.view(a)["hexVote"]["voters"] if row["id"] == c.id))
+            with self.assertRaises(ValueError):
+                t.command(c, vote | dict(agree=True))
+            t.command(a, vote | dict(agree=True))
+            self.assertNotEqual(t.hex_active, target)
+            t.command(b, vote | dict(agree=True))
+            self.assertEqual((t.vote.outcome, t.hex_active), ("passed", target))
+            self.assertFalse(any(p.bot for p in t.people()))
+            t.deadline = 1
+            t.tick()
+            self.assertIsNone(t.view(a)["hex"])
+            self.assertEqual(t.view(a)["hexCycle"], dict(normalHands=3, remaining=3) if target else None)
+        self.assertEqual((t.number, t.view(a)["phase"], t.hand.hex_id), (2, "play", None))
+
+    def test_tie_revotes_keep_roster_and_do_not_deal_or_reuse_votes(self):
+        t = self.table
+        a, b, c = [self.add() for _ in range(3)]
+        t.command(a, dict(type="addBot"))
+        t.command(a, dict(type="requestHexVote"))
+        late = self.add()
+        for number in (1, 2):
+            ballot = t.view(a)["hexVote"]
+            self.assertEqual(ballot["round"], number)
+            vote = dict(type="hexVote", voteId=ballot["id"])
+            t.command(a, vote | dict(agree=True))
+            t.command(b, vote | dict(agree=False))
+            t.disconnect(b)
+            t.connect(b)
+            self.assertIs(t.vote.votes[b.id], False)
+            if number == 1:
+                t.deadline = 1
+                t.tick()
+            else:
+                t.disconnect(c)
+            self.assertEqual((t.vote.outcome, t.hex_active), ("tie", False))
+            self.assertTrue(any(p.bot for p in t.people()))
+            self.assertEqual(t.view(b)["phase"], "reveal")
+            with self.assertRaises(ValueError):
+                t.command(a, dict(type="leave"))
+            t.deadline = 1
+            t.tick()
+            fresh = t.view(b)["hexVote"]
+            self.assertNotEqual(fresh["id"], vote["voteId"])
+            self.assertGreater(t.deadline, time.time()+14)
+            self.assertTrue(fresh["target"])
+            self.assertTrue(all(v["agree"] is None for v in fresh["voters"]))
+            self.assertEqual((t.hand, t.intro, t.number, t.dealer, a.stack), (None, None, 0, -1, 1000))
+            self.assertTrue(t.view(late)["watchOnly"])
+            with self.assertRaises(ValueError):
+                t.command(a, vote | dict(agree=False))
+            with self.assertRaises(ValueError):
+                t.command(late, dict(type="hexVote", voteId=t.vote.id, agree=True))
+        self.assertCountEqual(t.vote.voters, [a.id,b.id])
+        for p in (a,b):
+            t.command(p, dict(type="hexVote", voteId=t.vote.id, agree=True))
+        self.assertTrue(t.hex_active)
+        self.assertFalse(any(p.bot for p in t.people()))
 
     def test_vote_excludes_managed_broke_and_queued_and_times_out_to_standard(self):
         t = self.table
@@ -182,7 +256,7 @@ class TableTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             t.command(a, dict(type="hexVote", voteId=t.vote.id, agree=True))
         t.tick()
-        self.assertEqual((t.vote.outcome, t.vote.veto), ("timeout", None))
+        self.assertEqual(t.vote.outcome, "timeout")
         t.deadline = 1
         t.tick()
         self.assertFalse(t.hex_active)
@@ -879,6 +953,38 @@ class TableTest(unittest.TestCase):
         self.assertEqual([(p["id"], p["sent"], p["times"]) for p in self.store.tip_ranking()],
                          [(a.id, 750, 2), (b.id, 700, 1)])
         self.assertEqual(self.store.ranking(), [])
+
+    def test_reset_rankings_preserves_profiles_and_counts_only_new_activity(self):
+        s, t = self.store, self.table
+        player, token = s.login(None)
+        a, b = t.connect(player), self.add()
+        s.tip(a, b, 500)
+        t.start()
+        t.act("call")
+        t.act("call")
+        t.act("raise", 35)
+        t.act("fold")
+        before = (a.profile(), a.tip_limit, s.history(a.id))
+        s.reset_rankings()
+        saved = s.find(token)
+        self.assertEqual((saved.profile(), saved.tip_limit, s.history(a.id)), before)
+        self.assertEqual((s.ranking(), s.tip_ranking()), ([], []))
+
+        c, _ = s.login(None)
+        s.tip(a, c, 10)
+        s.tip(c, a, 25)
+        self.assertEqual([(p["id"], p["sent"], p["times"]) for p in s.tip_ranking()],
+                         [(c.id, 25, 1), (a.id, 10, 1)])
+        self.assertEqual(s.ranking(), [])
+        t.finish()
+        t.act("fold")
+        self.assertEqual([(p["id"], p["score"], p["hands"], p["wins"]) for p in s.ranking()],
+                         [(a.id, 10, 0, 0), (b.id, -10, 0, 0)])
+        t.finish()
+        t.act("fold")
+        self.assertEqual([(p["id"], p["score"]) for p in s.ranking()], [(a.id, 0), (b.id, 0)])
+        s.reset_rankings()
+        self.assertEqual((s.ranking(), s.tip_ranking()), ([], []))
 
     def test_migrate_tip_scores_once_preserves_reset_chips_and_allowance(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "legacy.sqlite3"

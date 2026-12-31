@@ -116,7 +116,7 @@
   mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude}
 .available.glass{background:var(--spectrum) 0 0/260% 100%;background-clip:text;color:transparent}
 .app:not(.no-motion) .available.wealth:before,.app:not(.no-motion) .available.glass{animation:hex-flow 2.4s ease-in-out infinite alternate}
-.hex-opening:is([data-hex=science],[data-hex=ace],[data-hex=two]) .prismatic{animation:hex-glow .42s ease-in}
+.hex-opening[data-hex=science] .prismatic,.hex-opening .deal-card.wild{animation:hex-glow .42s ease-in}
 .pocket.triple .flying-card:first-child{transform:translateX(31%) rotate(-9deg)}
 .pocket.triple .flying-card:last-child{transform:translateX(-31%) rotate(9deg)}
 .hero .pocket.triple .flying-card:first-child{transform:translateX(23%) rotate(-8deg)}

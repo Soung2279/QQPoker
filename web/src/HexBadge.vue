@@ -71,7 +71,7 @@ watch(panel, (el, _, cleanup)=>{
 .heading small{color:#a7cfec;letter-spacing:.13em}
 .heading h2{font-size:22px;line-height:1.4}
 .heading button{height:34px;width:34px;border-radius:50%;background:#ffffff12;color:#c8e7ff}
-.hex-rules p{margin-top:12px}
+.hex-rules p{margin-top:12px;white-space:pre-line}
 @media(max-width:760px),(max-aspect-ratio:10/11){
   .hex-name{gap:4px;padding:3px 6px 3px 9px;min-height:26px;font-size:13px}
   .hex-rules{padding:15px 17px 18px}

@@ -111,16 +111,16 @@ class HexAccountingTest(unittest.TestCase):
         h = self.deal("wealth", [5200, 7000], "KhKd AhAd 2s4d8h9cQs")
         loser, winner = h.players
         view = h.seat_view(loser, loser.id)
-        self.assertEqual((view["stack"], view["available"], view["handLimit"]), (5180, 5980, 6000))
-        self.assertEqual(h.legal()["max"], 6000)
-        h.act("raise", 6000)
+        self.assertEqual((view["stack"], view["available"], view["handLimit"]), (5180, 3730, 3750))
+        self.assertEqual(h.legal()["max"], 3750)
+        h.act("raise", 3750)
         self.assertEqual(h.seat_view(winner, loser.id)["stack"], 4000)
         h.act("call")
         h.settle(self.store)
         self.assertEqual((loser.stack, loser.score), (2200, -3000))
-        self.assertEqual((winner.stack, winner.score), (13000, 6000))
+        self.assertEqual((winner.stack, winner.score), (10750, 3750))
         history = self.store.history(loser.id)[0]
-        self.assertEqual(history["results"][0]["covered"], 3000)
+        self.assertEqual(history["results"][0]["covered"], 750)
         self.assertNotIn("covered", history["results"][1])
         for p, limit in [(loser, 2200), (winner, 3000)]:
             view = h.seat_view(p, p.id)
@@ -133,17 +133,17 @@ class HexAccountingTest(unittest.TestCase):
     def test_wealth_short_stack_does_not_consume_mid_hand_tip(self):
         h = self.deal("wealth", [8000, 200], "AhAd KhKd 2s4d8h9cQs")
         deep, short = h.players
-        self.assertEqual(h.legal()["max"], 3200)
+        self.assertEqual(h.legal()["max"], 950)
         h.act("raise", 800)
         self.store.tip(deep, short, 80)
         view = h.seat_view(short, deep.id)
-        self.assertEqual((view["stack"], view["available"], view["handLimit"]), (80, 2400, 3200))
-        h.act("raise", 6000)
+        self.assertEqual((view["stack"], view["available"], view["handLimit"]), (80, 150, 950))
+        h.act("raise", 3750)
         h.act("call")
         h.settle(self.store)
-        self.assertEqual([r["invested"] for r in h.summary["results"]], [3200, 3200])
+        self.assertEqual([r["invested"] for r in h.summary["results"]], [950, 950])
         self.assertEqual((short.stack, short.score), (80, -200))
-        self.assertEqual((deep.stack, deep.score), (11120, 3200))
+        self.assertEqual((deep.stack, deep.score), (8870, 950))
         self.assertEqual(self.store.history(short.id)[0]["delta"], -200)
 
     def test_wealth_fold_covers_only_spent_credit(self):
@@ -160,7 +160,7 @@ class HexAccountingTest(unittest.TestCase):
 
     def test_wealth_unused_credit_and_uncalled_raise_do_not_enter_accounts(self):
         h = self.deal("wealth", [200, 6000])
-        h.act("raise", 6000)
+        h.act("raise", 3750)
         h.act("fold")
         h.settle(self.store)
         self.assertEqual([(p.stack, p.score) for p in h.players], [(180, -20), (6020, 20)])

@@ -23,6 +23,7 @@ class FateFlowTest(unittest.TestCase):
                 p.stack = balance
             t.connect(p)
         t.hex_active = True
+        t.hex_remaining = 0
         with patch("table.random.choice", return_value="fate"):
             t.start()
         t.start()
