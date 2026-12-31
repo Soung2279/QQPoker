@@ -9,7 +9,7 @@ import pokerkit as pk
 
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
 from hex_cards import HexCards, HexHistory, high_rank
-from hex_rewards import lone_bonus, mage_refund
+from hex_rewards import WEALTH_CREDIT, account_payoff, mage_refund, settlement_bonuses
 
 BLINDS = (10, 20)
 HAND_CAP = 3000
@@ -24,18 +24,27 @@ class HexRule(NamedTuple):
     details: tuple[str, ...]
 
 
+def suit_upgrade(rank):
+    return HexRule(f"升级：{rank}", f"你的手牌 {rank} 可以变成任意花色。摊牌时自动选出最强组合。", (
+        f"只有自己手里的 {rank} 能变花色，公共牌和其他点数保持不变。手里有两张 {rank} 时，两张都能变。",
+        "花色循环仅自己可见。比牌时选最强组合，多个花色同样强则随机定一个；变色后允许出现相同牌面。",
+    ))
+
+
 HEX_POOL = {
-    "basic": HexRule("回归基本功", "翻牌只开 1 张，转牌和河牌各开 1 张。用两张手牌和三张公共牌比大小。", (
+    "basic": HexRule("回归基本功", "翻牌、转牌、河牌各开 1 张。结算后，每人返还本手实际投入的 50%。", (
         "前三张公共牌随机保留一张作为翻牌，另外两张移出本手。转牌和河牌各开一张。",
         "仍有四轮下注。摊牌时只有五张牌可用，必须用上自己的两张手牌和全部三张公共牌。",
+        "结算后，无论输赢或是否弃牌，按本手各轮实际投入总额返还 50% 到账户，向下取整，不计分。含盲注，不含未被跟注而退回的筹码。",
     )),
     "refresh": HexRule("终极刷新", "首次行动前有一次机会同时换掉两张手牌。10 秒内未选择则保留原牌。", (
         "下盲注后有 10 秒做决定。点「刷新」同时换掉两张手牌，每人限一次，不能只换一张。",
         "新牌从剩余牌堆抽取，不会抽到已发的手牌、换掉的旧牌或预留的五张公共牌。",
         "点「保留手牌」或超时就保留原牌。所有人选定后开始下注。",
     )),
-    "prism": HexRule("质变：棱彩阶", "每人随机一张手牌换成 J、Q、K 或 A。新牌来自额外牌池，可能与其他牌完全相同。", (
-        "每人随机一张手牌自动换成随机花色的 J、Q、K 或 A。原来的 A 也可能换成 J。",
+    "prism": HexRule("质变：棱彩阶", "首次下注前，点选 1 张手牌刷新。新牌从额外牌池随机抽取，为 J、Q、K 或 A。", (
+        "发牌后有 10 秒选择。点哪张就换哪张，另一张保留。每人只换一次，超时或暂离托管时由系统随机代选。",
+        "新牌是随机花色的 J、Q、K 或 A，原来的 A 也可能换成 J。",
         "新牌来自独立牌池，允许重复。例如，两张红桃 A 可以组成一对，也可以一起用于同花。",
         "仍按常规牌型取最强的五张。五张同点数不会组成新牌型，按四条配最佳踢脚牌比较。",
     )),
@@ -53,6 +62,32 @@ HEX_POOL = {
         "首次下注前，随机公开前三张公共牌中的一张，以及每位玩家的一张手牌。彩边标出的牌全桌都能看到。",
         "预亮不跳过翻牌前的下注。正式翻牌时，已公开的牌留在原位，只再翻开另外两张。",
         "另一张手牌仍按普通德州规则保密，转牌和河牌照常发放。",
+    )),
+    "wealth": HexRule("来财", "每人额外获得 3,000 临时投注额度，本手最多可用 6,000。结算后失效。", (
+        "在原有带入额上增加 3,000，盲注照扣。例如账户只有 200，本手可用 3,200。",
+        "先用自有额度，净亏损超出原带入额的部分由系统承担。净赢照常入账，得分按实际输赢计算。",
+        "临时额度不能打赏或兑现，结算时收回。下一手按账户余额重新计算额度。",
+    )),
+    "glass": HexRule("玻璃大炮", "赢得的底池额外增加 30%；没赢到池的人额外损失本手投入的 30%。", (
+        "赢到任一底池：合计实际分得的主池、边池份额，额外奖励 30%。赢得 1,000 就再得 300。",
+        "没有赢到池：按各轮累计投入另扣 30%，包括弃牌前的投入。未被跟注而退回的筹码不算。",
+        "每人只计算一次，向下取整，奖惩计分。账户可扣成负数，补充到正数后才能继续。",
+    )),
+    "science": HexRule("科学狂人", "五张公共牌要么全是 2～10，要么全是 J、Q、K、A。两种情况各占一半。", (
+        "发牌前以相同概率选定数字组或字母组，再从选中的组里随机抽出五张不同的公共牌。",
+        "手牌从剩下的牌中发放，不受分组限制。翻牌、转牌和河牌仍按正常顺序揭开。",
+    )),
+    "ace": suit_upgrade("A"),
+    "king": suit_upgrade("K"),
+    "snow": HexRule("下雪天", "向其他玩家投掷表情只需冷却 0.5 秒，每次双方各得 10 筹码，不计分。", (
+        "下注期间，点击本手其他在线玩家的头像，选择「表情」，送鲜花、扔番茄或鸡蛋。",
+        "每次成功互动，双方账户各增加 10 筹码，不计入得分，也不增加本手可用额度。",
+        "自己的表情包和打赏红包仍冷却 1 秒，不触发奖励。结算后恢复普通互动。",
+    )),
+    "giant": HexRule("歌利亚巨人", "每人多发一张手牌，三选二自动取最强组合。赢得的底池额外增加 15%。", (
+        "先发两张手牌并预留五张公共牌，再从剩余牌堆给每人补一张彩边手牌。",
+        "系统分别用三种两张手牌组合按普通德州比牌，自动取最强五张。最多用两张手牌，也可以只用公共牌。",
+        "合计分得的主池和边池份额，额外奖励 15%，向下取整并计分。退回的未跟注筹码不参与加成。",
     )),
 }
 
@@ -99,13 +134,16 @@ class Hand:
         i = players.index(dealer) + 1
         self.players = players[i:] + players[:i]
         # Only the chips brought into this hand participate in bets and side pots.
-        stacks = [hand_limit(p.stack) for p in self.players]
+        credit = WEALTH_CREDIT if hex_id == "wealth" else 0
+        self.cap = HAND_CAP + credit
+        stacks = [hand_limit(p.stack) + credit for p in self.players]
         self.hex_id = hex_id
         self.deck = HexCards(hex_id, GAME, stacks) if hex_id else None
         self.opening = bool(self.deck)
-        self.redraws = {p.id: "pending" for p in players} if hex_id == "refresh" else {}
+        self.redraws = {p.id: "pending" for p in players} if hex_id in ("refresh", "prism") else {}
         self.refunds = {}
         self.last_refund = {}
+        self.snow_rewards = {}
         if self.deck:
             self.state = self.deck.state
             self.cards = {p.id: self.deck.cards[i] for i, p in enumerate(self.players)}
@@ -143,19 +181,25 @@ class Hand:
             info["remaining"] = self.remaining
         return info
 
-    def redraw(self, p, refresh):
-        if not self.opening or self.redraws.get(p.id) != "pending" or type(refresh) is not bool:
+    def redraw(self, p, choice):
+        if not self.opening or self.redraws.get(p.id) != "pending":
             raise ValueError("本手无法再刷新手牌")
-        if refresh:
+        if self.hex_id == "prism":
+            self.deck.choose_prism(self.players.index(p), choice)
+            self.redraws[p.id] = "used"
+            return
+        if type(choice) is not bool:
+            raise ValueError("请选择刷新或保留手牌")
+        if choice:
             self.deck.redraw(self.players.index(p))
             self.log.append(f"{p.name}  刷新手牌")
-        self.redraws[p.id] = "used" if refresh else "kept"
+        self.redraws[p.id] = "used" if choice else "kept"
 
     def begin(self):
+        self.deck.begin()
         for pid, choice in self.redraws.items():
             if choice == "pending":
-                self.redraws[pid] = "kept"
-        self.deck.begin()
+                self.redraws[pid] = "used" if self.hex_id == "prism" else "kept"
         self.opening = False
         self.version += 1
 
@@ -253,38 +297,58 @@ class Hand:
             raise RuntimeError("Not an unsettled terminal state")
         if sum(s.payoffs) or any(n < 0 for n in s.stacks):
             raise RuntimeError("Invalid settlement")
+        if self.deck:
+            self.deck.resolve()
         revealed = {}
+        best = {}
         awards = []
         for op in s.operations:
             if isinstance(op, pk.HoleCardsShowingOrMucking) and op.hole_cards:
-                revealed[self.players[op.player_index].id] = list(map(repr, op.hole_cards))
+                pid = self.players[op.player_index].id
+                revealed[pid] = self.cards[pid] if self.deck else list(map(repr, op.hole_cards))
             if isinstance(op, pk.ChipsPushing):
                 for i, value in enumerate(op.amounts):
                     if value:
                         awards.append(dict(id=self.players[i].id, pool=op.pot_index, amount=value))
         results = []
+        log = self.log.copy()
         invested = investments(s)
-        bonuses = lone_bonus(awards, self.remaining) if self.hex_id == "lone" else {}
+        bonuses = settlement_bonuses(self, awards, invested)
         for i, p in enumerate(self.players):
             rank = ""
             if p.id in revealed and len(self.board) == (3 if self.hex_id == "basic" else 5):
-                rank, self.best[p.id] = (self.deck.rank(i, self.board) if self.deck
-                                         else high_rank(revealed[p.id], self.board))
-            delta = s.payoffs[i] + bonuses.get(p.id, 0)
+                rank, best[p.id] = (self.deck.rank(i, self.board) if self.deck
+                                    else high_rank(revealed[p.id], self.board))
+            payoff = account_payoff(self, i)
+            delta = payoff + bonuses.get(p.id, 0)
             result = dict(id=p.id, name=p.name, delta=delta, stack=p.stack + delta,
                           cards=revealed.get(p.id, []), rank=rank, invested=invested[i])
             if p.id in bonuses:
                 result["bonus"] = bonuses[p.id]
-                self.log.append(f"{p.name}  孤勇者加成 {bonuses[p.id]:+d}")
-            if p.id in self.refunds:
+                label = "加成" if bonuses[p.id] > 0 else "额外损失"
+                log.append(f"{p.name}  {HEX_POOL[self.hex_id].title}{label} {bonuses[p.id]:+d}")
+            if payoff > s.payoffs[i]:
+                result["covered"] = payoff - s.payoffs[i]
+                log.append(f"{p.name}  来财 · 系统承担 {result['covered']} 筹码")
+            # Unlike mage credits, this refund has not yet reached the account.
+            # Commit it with the hand, without changing the pots or score.
+            if self.hex_id == "basic" and (refund := invested[i] // 2):
+                result["refund"] = refund
+                result["stack"] += refund
+                log.append(f"{p.name}  本手投入 {invested[i]}，回归基本功返还 {refund} 筹码（不计分）")
+            elif p.id in self.refunds:
                 result["refund"] = self.refunds[p.id]
+            if p.id in self.snow_rewards:
+                result["snowReward"] = self.snow_rewards[p.id]
             results.append(result)
         summary = dict(hand=self.number, board=self.board, results=results, awards=awards,
-                       log=self.log, dealer=self.dealer.id, small_blind=BLINDS[0])
+                       log=log, dealer=self.dealer.id, small_blind=BLINDS[0])
         if self.hex_id:
             summary["hex"] = dict(id=self.hex_id, title=HEX_POOL[self.hex_id].title)
         phh = self.deck.phh() if self.deck else pk.HandHistory.from_game_state(GAME, s).dumps()
         store.save(summary, phh, self.cards)
+        self.log = log
+        self.best = best
         self.summary = summary
         for p, r in zip(self.players, results):
             p.stack = r["stack"]
@@ -301,23 +365,25 @@ class Hand:
         result = self.summary["results"][i] if self.summary else {}
         cards = self.cards[pid] if pid == viewer else result.get("cards", [])
         if not cards and pid not in self.folded and not self.summary:
-            cards = ["?", "?"]
+            cards = ["?"] * len(self.cards[pid])
         extra = {}
+        if "bonus" in result:
+            extra["bonus"] = result["bonus"]
         if self.hex_id in ("blade", "prism"):
             index = self.deck.indices[i]
             if self.hex_id == "blade" and cards == ["?", "?"]:
                 cards[index] = self.cards[pid][index]
-            if self.hex_id == "blade" or pid == viewer or result.get("cards"):
+            if index is not None and (self.hex_id == "blade" or pid == viewer or result.get("cards")):
                 extra["hexIndex"] = index
-            if self.hex_id == "prism" and self.opening and pid == viewer:
-                extra["original"] = self.deck.original[i]
-        if self.redraws:
+        if self.redraws and (self.hex_id == "refresh" or pid == viewer):
             extra["redraw"] = self.redraws[pid]
-        if pid in self.last_refund:
+        if self.hex_id == "basic" and pid == viewer and result.get("refund"):
+            extra["refund"] = dict(version=self.version, amount=result["refund"])
+        elif pid in self.last_refund:
             extra["refund"] = self.last_refund[pid]
         # Freeze the denominator before blinds. After settlement preview the next hand.
         limit = hand_limit(player.stack) if self.summary else s.starting_stacks[i]
-        balance = player.stack if self.summary else player.stack + s.payoffs[i]
+        balance = player.stack if self.summary else player.stack + account_payoff(self, i)
         return dict(cards=cards, stack=balance, handLimit=limit, available=limit if self.summary else s.stacks[i],
                     bet=s.bets[i], action=self.actions.get(pid, ""),
                     folded=pid in self.folded, dealer=self.dealer == player,

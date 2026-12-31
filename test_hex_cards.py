@@ -65,6 +65,58 @@ class HexCardsTest(unittest.TestCase):
             deck.redraw(1)
         self.check_replay(deck)
 
+    def test_prism_keeps_originals_until_each_valid_choice(self):
+        with patch("hex_cards.random.choice", side_effect=["Qh", "Ks"]) as draw:
+            deck = HexCards("prism", GAME, [100, 100])
+            original = [pair.copy() for pair in deck.cards]
+            reserved = deck.board5.copy(), list(deck.state.deck_cards)
+            self.assertEqual(deck.original, original)
+            self.assertEqual(deck.indices, [None, None])
+            for invalid in (-1, 2, False, True, 1.0, None, "0"):
+                with self.subTest(invalid=invalid):
+                    with self.assertRaises(ValueError):
+                        deck.choose_prism(invalid, 0)
+                    with self.assertRaises(ValueError):
+                        deck.choose_prism(0, invalid)
+            draw.assert_not_called()
+            deck.choose_prism(1, 0)
+            self.assertEqual(deck.cards, [original[0], ["Qh", original[1][1]]])
+            self.assertEqual(deck.indices, [None, 0])
+            for index in (0, 1):
+                with self.assertRaises(ValueError):
+                    deck.choose_prism(1, index)
+            deck.choose_prism(0, 1)
+            self.assertEqual(deck.cards, [[original[0][0], "Ks"], ["Qh", original[1][1]]])
+            self.assertEqual(deck.original, original)
+            self.assertEqual((deck.board5, list(deck.state.deck_cards)), reserved)
+            deck.begin()
+            self.assertEqual(draw.call_count, 2)
+            with self.assertRaises(ValueError):
+                deck.choose_prism(0, 0)
+        with self.assertRaises(ValueError):
+            HexCards("blade", GAME, [100, 100]).choose_prism(0, 1)
+        deck.state.fold()
+        self.check_replay(deck)
+
+    def test_prism_timeout_fills_only_missing_choices_even_if_blinds_all_in(self):
+        deck = HexCards("prism", GAME, [4, 5])
+        self.assertEqual(deck.state.stacks, [0, 0])
+        self.assertEqual(board(deck.state), [])
+        with (patch("hex_cards.random.randrange", return_value=1) as choose,
+              patch("hex_cards.random.choice", side_effect=["Jc", "Ad"])):
+            deck.choose_prism(0, 0)
+            deck.begin()
+        choose.assert_called_once_with(2)
+        self.assertEqual(deck.indices, [0, 1])
+        self.assertEqual(deck.cards, [["Jc", deck.original[0][1]], [deck.original[1][0], "Ad"]])
+        self.assertEqual(board(deck.state), deck.board5)
+        history = HexHistory.loads(deck.phh())
+        self.assertEqual(history.user_defined_fields["_extras"], "JcAd")
+        replay = list(history)[-1]
+        dealt = [list(map(repr, op.cards)) for op in replay.operations if isinstance(op, pk.HoleDealing)]
+        self.assertEqual(dealt, deck.cards)
+        self.check_replay(deck)
+
     def test_prism_duplicate_faces_in_all_in_and_side_pot(self):
         def rig(cards):
             # After replacement each player has the same extra Ah as the flop.
@@ -73,9 +125,10 @@ class HexCardsTest(unittest.TestCase):
             cards.extend(top)
             cards.extend(c for c in pk.Deck.STANDARD if c not in top)
 
-        with (patch("pokerkit.state.shuffle", rig), patch("hex_cards.random.randrange", return_value=0),
-              patch("hex_cards.random.choice", return_value="Ah")):
+        with patch("pokerkit.state.shuffle", rig), patch("hex_cards.random.choice", return_value="Ah"):
             deck = HexCards("prism", GAME, [40, 100, 100])
+            for i in range(3):
+                deck.choose_prism(i, 0)
         deck.begin()
         s = deck.state
         s.complete_bet_or_raise_to(100)

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Shrink, RefreshCw, Gem, WandSparkles, Flame, Swords } from 'lucide-vue-next'
+import { Shrink, RefreshCw, Gem, WandSparkles, Flame, Swords, Coins, Zap, FlaskConical, Spade, Crown, Snowflake, Layers3 } from 'lucide-vue-next'
 import { seconds, type Hex } from './game'
 
 defineProps<{hex:Hex}>()
-const icons = {basic:Shrink, refresh:RefreshCw, prism:Gem, mage:WandSparkles, lone:Flame, blade:Swords}
+const icons = {
+  basic:Shrink, refresh:RefreshCw, prism:Gem, mage:WandSparkles, lone:Flame, blade:Swords,
+  wealth:Coins, glass:Zap, science:FlaskConical, ace:Spade, king:Crown, snow:Snowflake, giant:Layers3
+}
 const modal = ref<HTMLDialogElement>()
 onMounted(()=>modal.value?.showModal())
 </script>

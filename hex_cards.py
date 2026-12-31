@@ -3,6 +3,8 @@
 import random
 from copy import copy
 from dataclasses import dataclass, replace
+from functools import lru_cache
+from itertools import combinations, product
 
 import pokerkit as pk
 
@@ -54,6 +56,66 @@ class PrismHand(pk.StandardHighHand):
     lookup = _PrismLookup()
 
 
+class _UpgradedHand(PrismHand):
+    """Change only hole suits. Repeated engine comparisons must never reroll."""
+
+    @classmethod
+    def options(cls, holes, board):
+        choices = [cls.faces if c.rank == cls.target else (c,) for c in holes]
+        best, pairs = None, []
+        for pair in product(*choices):
+            hand = PrismHand.from_game(pair, board)
+            if best is None or hand > best:
+                best, pairs = hand, [pair]
+            elif hand == best:
+                pairs.append(pair)
+                # PHH shows the chosen suits. Keep those faces in its best
+                # five instead of displaying a different equally good suit.
+                if pair == holes:
+                    best = hand
+        return best, pairs
+
+    @classmethod
+    def from_game(cls, hole_cards, board_cards=()):
+        return cls.options(pk.Card.clean(hole_cards), pk.Card.clean(board_cards))[0]
+
+
+class _AceHand(_UpgradedHand):
+    target = pk.Rank.ACE
+    faces = pk.Card.clean("AcAdAhAs")
+
+
+class _KingHand(_UpgradedHand):
+    target = pk.Rank.KING
+    faces = pk.Card.clean("KcKdKhKs")
+
+
+class _GiantHand(pk.StandardHighHand):
+    @classmethod
+    def from_game(cls, hole_cards, board_cards=()):
+        holes, board = pk.Card.clean(hole_cards), pk.Card.clean(board_cards)
+        # PokerKit also compares the visible board before anyone has shown.
+        if len(holes) <= 2:
+            return pk.StandardHighHand.from_game(holes, board)
+        return max(pk.StandardHighHand.from_game(pair, board) for pair in combinations(holes, 2))
+
+
+UPGRADES = {"ace": _AceHand, "king": _KingHand}
+
+
+def _per_deal(hand_type):
+    # PokerKit repeats the same comparisons for every side pot. Allocate a
+    # fresh evaluator per live deal or PHH replay, never a shared card cache.
+    evaluate = lru_cache(maxsize=16)(hand_type.from_game)
+
+    class DealHand(hand_type):
+        @staticmethod
+        def from_game(hole_cards, board_cards=()):
+            return evaluate(pk.Card.clean(hole_cards), pk.Card.clean(board_cards))
+
+    return DealHand
+
+
 def high_rank(cards, board, hand_type=pk.StandardHighHand):
     high = hand_type.from_game("".join(cards), "".join(board))
     label = high.entry.label
@@ -69,6 +131,12 @@ def _configure(game, kind):
         game.streets = pre, replace(flop, board_dealing_count=1), turn, river
     elif kind == "prism":
         game.hand_types = (PrismHand,)
+    elif kind in UPGRADES:
+        game.hand_types = (_per_deal(UPGRADES[kind]),)
+    elif kind == "giant":
+        pre, *rest = game.streets
+        game.streets = (replace(pre, hole_dealing_statuses=(False,) * 3), *rest)
+        game.hand_types = (_per_deal(_GiantHand),)
     return game
 
 
@@ -97,16 +165,27 @@ class HexCards:
         # get their refresh window before any board or showdown is run.
         self.game.automations = tuple(a for a in game.automations if a != pk.Automation.HOLE_DEALING)
         self.state = self.game(stacks, len(stacks))
+        if kind == "science":
+            ranks = random.choice(("23456789T", "JQKA"))
+            deck = self.state.deck_cards
+            selected = random.sample([c for c in deck if c.rank in ranks], 5)
+            for card in selected:
+                deck.remove(card)
+            self.board5 = list(map(repr, selected))
         self.cards = [self._draw(2) for _ in stacks]
         self.original = [pair.copy() for pair in self.cards]
-        self.board5 = self._draw(5)
+        if kind != "science":
+            self.board5 = self._draw(5)
+        if kind == "giant":
+            for pair in self.cards:
+                pair.extend(self._draw(1))
         self.flop_index = random.randrange(3) if kind in ("basic", "blade") else None
-        self.indices = [random.randrange(2) for _ in stacks] if kind in ("prism", "blade") else []
+        self.indices = [random.randrange(2) for _ in stacks] if kind == "blade" else []
         if kind == "prism":
-            for i, j in enumerate(self.indices):
-                self.cards[i][j] = random.choice(PRISMS)
+            self.indices = [None] * len(stacks)
         self.redrawn = set()
         self.started = False
+        self.resolved = False
 
     def _draw(self, count):
         return [repr(self.state.deck_cards.popleft()) for _ in range(count)]
@@ -118,9 +197,21 @@ class HexCards:
         self.cards[index][:] = self._draw(2)
         self.redrawn.add(index)
 
+    def choose_prism(self, player_index, index):
+        if (self.kind != "prism" or self.started or type(player_index) is not int
+                or not 0 <= player_index < len(self.indices) or self.indices[player_index] is not None
+                or type(index) is not int or index not in (0, 1)):
+            raise ValueError("本手无法选择这张手牌进行质变")
+        self.cards[player_index][index] = random.choice(PRISMS)
+        self.indices[player_index] = index
+
     def begin(self):
         if self.started:
             raise RuntimeError("Hand already started")
+        if self.kind == "prism":
+            for i, choice in enumerate(self.indices):
+                if choice is None:
+                    self.choose_prism(i, random.randrange(2))
         self.started = True
         deck = self.state.deck_cards
         flop = [self.board5[self.flop_index]] if self.kind == "basic" else self.board5[:3]
@@ -137,11 +228,42 @@ class HexCards:
             deck.extend(cards)
             self.state.deal_hole(cards, i)
 
+    def resolve(self):
+        """Freeze one random best suit assignment per showdown, never on a fold."""
+        if self.kind not in UPGRADES or self.resolved or self.state.status:
+            return
+        board = tuple(self.state.get_board_cards(0))
+        if len(board) != 5:
+            return
+        upgrade = UPGRADES[self.kind]
+        for op in self.state.operations:
+            if isinstance(op, pk.HoleCardsShowingOrMucking):
+                cards = self.cards[op.player_index]
+                if any(c[0] == upgrade.target for c in cards):
+                    _, pairs = upgrade.options(pk.Card.clean("".join(cards)), board)
+                    cards[:] = map(repr, random.choice(pairs))
+        self.resolved = True
+
     def rank(self, index, board):
-        return high_rank(self.cards[index], board, self.game.hand_types[0])
+        self.resolve()
+        hand_type = PrismHand if self.resolved else self.game.hand_types[0]
+        return high_rank(self.cards[index], board, hand_type)
 
     def phh(self):
         extras = {}
-        if self.kind == "prism":
+        state = self.state
+        if self.kind == "prism" and self.started:
             extras["_extras"] = "".join(self.cards[i][j] for i, j in enumerate(self.indices))
-        return HexHistory.from_game_state(self.game, self.state, _hex=self.kind, **extras).dumps()
+        self.resolve()
+        if self.resolved and self.cards != self.original:
+            # Keep the physical deal in PHH, but show the exact faces chosen
+            # at showdown, even when they coincide with a board/other card.
+            state = copy(self.state)
+            state.operations = [
+                replace(op, hole_cards=pk.Card.clean("".join(self.cards[op.player_index])))
+                if isinstance(op, pk.HoleCardsShowingOrMucking) and op.hole_cards else op
+                for op in state.operations
+            ]
+            extras["_extras"] = "".join(c for pair, original in zip(self.cards, self.original)
+                                        for c, old in zip(pair, original) if c != old)
+        return HexHistory.from_game_state(self.game, state, _hex=self.kind, **extras).dumps()

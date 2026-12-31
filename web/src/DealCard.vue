@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import Card from './Card.vue'
-defineProps<{code:string;high?:boolean;original?:string}>()
+defineProps<{code:string;high?:boolean;wild?:boolean}>()
 </script>
 <template>
-  <div class="deal-card" :class="{concealed:code==='?'}">
+  <div class="deal-card" :class="{concealed:code==='?', wild, prismatic:wild}">
     <div class="turn-card">
-      <Card :code="code" :class="{high}"/>
-      <Card v-if="original" class="original" :code="original" aria-hidden="true"/>
+      <Card :code="code" :wild="wild" :class="{high}"/>
       <template v-if="code!=='?'">
         <Card class="cover" code="?" aria-hidden="true"/>
         <div class="gleam"/>

@@ -4,7 +4,7 @@ import { Bot, Pencil, SmilePlus, X } from 'lucide-vue-next'
 import Avatar from './Avatar.vue'
 import GiftIcon from './GiftIcon.vue'
 import StickerIcon from './StickerIcon.vue'
-import { cooldown, fmt, mine, now, reaction, send, signed, averageScore, status, stickers, table, type Gift, type Sticker, type Seat } from './game'
+import { cooldown, throwCooldown, fmt, mine, now, reaction, send, signed, averageScore, status, stickers, table, type Gift, type Sticker, type Seat } from './game'
 
 const props = defineProps<{player:Seat;quick:boolean}>()
 const emit = defineEmits<{close:[], open:[key:string]}>()
@@ -57,6 +57,9 @@ const panel = ref<HTMLElement>()
 const unavailable = computed(()=>!mine.value ? '入座后互动'
   :props.player.offline ? '已离线' : props.player.away ? '暂离中'
   :mine.value.active && !props.player.active ? '等待入局' : '')
+const snow = computed(()=>table.value?.hex?.id==='snow' && table.value.phase==='play'
+  && !self.value && !unavailable.value && mine.value?.active && props.player.active)
+const wait = computed(()=>self.value || unavailable.value ? cooldown.value : throwCooldown.value)
 
 function position(){
   const el = panel.value
@@ -81,7 +84,7 @@ function escape(e:KeyboardEvent){
   else emit('close')
 }
 function give(item:Gift|Sticker){
-  if(cooldown.value || unavailable.value) return
+  if(wait.value || unavailable.value) return
   send('reaction',{target:props.player.id,item})
   emit('close')
 }
@@ -149,9 +152,9 @@ onUnmounted(()=>{
         <button v-if="self" @click="emit('open','profile')"><Pencil :size="16"/>个人资料</button>
         <button v-if="self && table?.framePrices" @click="emit('open','frames')">头像框</button>
         <button v-if="player.bot" @click="emit('open','bots')"><Bot :size="16"/>管理陪练</button>
-        <button class="send-gift" aria-label="表情" :aria-expanded="choosing"
-          :disabled="(!!unavailable && !canTip) || !!cooldown" @click="choosing=!choosing">
-          <SmilePlus :size="17"/>{{cooldown?`冷却 ${cooldown}s`:canTip?'表情':unavailable||'表情'}}
+        <button class="send-gift" :class="{snow}" aria-label="表情" :aria-expanded="choosing"
+          :disabled="(!!unavailable && !canTip) || !!wait" @click="choosing=!choosing">
+          <SmilePlus :size="17"/>{{wait?`冷却 ${wait}s`:canTip?'表情':unavailable||'表情'}}
         </button>
       </div>
     </template>
@@ -162,7 +165,7 @@ onUnmounted(()=>{
         </button>
       </template>
       <template v-else>
-        <button v-for="(label,item) in items" :key="item" :disabled="!!cooldown || !!unavailable" @click="give(item)">
+        <button v-for="(label,item) in items" :key="item" :disabled="!!throwCooldown || !!unavailable" @click="give(item)">
           <GiftIcon :item="item"/>{{label}}
         </button>
         <button v-if="canTip" class="tip-button" aria-label="打赏" :disabled="!!cooldown || table?.tipBusy || !limit" @click="startTip">
@@ -170,6 +173,7 @@ onUnmounted(()=>{
         </button>
       </template>
     </div>
+    <p class="snow-note" v-if="snow && !tip">投掷冷却 0.5 秒 · 双方各得 10 筹码</p>
   </section>
 </template>
 <style scoped>
@@ -186,6 +190,9 @@ onUnmounted(()=>{
 .metrics b{display:block;color:#ffe09b;margin-top:3px;font-size:16px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .profile-actions button{font-weight:600;font-size:14px;min-height:39px;border-radius:11px;flex:1;background:#93c5ff17}
 .profile-actions .send-gift{color:#33220e;background:linear-gradient(#ffe4a6,#ffc565)}
+.profile-actions .send-gift.snow{color:#161330;background:var(--spectrum) 0 0/260% 100%;box-shadow:0 0 12px #a89cfa55}
+.app:not(.no-motion) .send-gift.snow{animation:hex-flow 2.4s ease-in-out infinite alternate}
+.snow-note{text-align:center;color:#bdefff;font-size:12px;margin-top:10px}
 .gift-tray{gap:6px;justify-content:center}
 .profile-actions+.gift-tray{margin-top:12px}
 .gift-tray button{flex-direction:column;font-size:13px;gap:2px;width:66px;height:66px;border-radius:13px}

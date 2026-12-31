@@ -12,6 +12,7 @@ import FramePicker from './FramePicker.vue'
 import GroupChat from './GroupChat.vue'
 import HexBallot from './HexBallot.vue'
 import HexIntro from './HexIntro.vue'
+import PrismChoice from './PrismChoice.vue'
 import {
   connect, rejoin, loginError, table as t, status, toast, notify, rounds, send, sound, effect, motion,
   mine, ownQQ, people, ranking, avatarStyle, fmt, signed, averageScore, independent, changeAccount, chat, listening, remote, invitation, reaction, seconds, redraw, choosing
@@ -168,12 +169,13 @@ onMounted(()=>{
         <span class="last">{{board?.resolving?'正在摊牌…':t.events.at(-1)?.text||'等待开局'}}</span><ChevronRight v-if="!t.watchOnly" :size="16"/>
       </button>
       <div class="decisions" v-if="opening">
-        <template v-if="mine?.redraw==='pending'">
+        <template v-if="t.hex?.id==='refresh' && mine?.redraw==='pending'">
           <span class="turn-message">刷新两张或保留 · {{seconds}}s</span>
           <button class="secondary" :disabled="choosing || !seconds" @click="redraw(false)">保留手牌</button>
         </template>
         <span class="turn-message" v-else-if="t.paused">牌桌暂停</span>
         <span class="turn-message" v-else-if="t.hex?.id==='refresh'">{{mine?.redraw==='used'?'已刷新':mine?.redraw==='kept'?'已保留':'等待换牌'}} · {{seconds}}s</span>
+        <span class="turn-message" v-else-if="t.hex?.id==='prism'">{{mine?.redraw==='used'?'已刷新一张':mine?.redraw==='pending'?'选择一张手牌':'等待选牌'}} · {{seconds}}s</span>
         <span class="turn-message" v-else>即将开始下注 · {{seconds}}s</span>
       </div>
       <div v-else-if="board?.resolving" class="turn-message">正在结算…</div>
@@ -253,7 +255,7 @@ onMounted(()=>{
               </button>
               <button class="row full" @click="send(mine&&!mine.leaving||t.queue?'leave':'join'); open('')"><LogOut/>
                 {{mine?.leaving?'取消离座':mine?(mine.active?'本手后离座':'离开座位'):t.queue?'取消候补':'加入牌桌'}}<ChevronRight/></button>
-              <p class="hint">{{t.me.member?'QQ 群成员 · 开局后可查看群消息':independent?'临时玩家 · 关闭此窗口后身份失效':'游客 · 档案保存在当前浏览器和本机'}}<br/>每手最多投入 {{fmt(t.handCap)}}（含盲注）· 每次行动 {{t.turnSeconds}} 秒 · 超时自动过牌或弃牌</p>
+              <p class="hint">{{t.me.member?'QQ 群成员 · 开局后可查看群消息':independent?'临时玩家 · 关闭此窗口后身份失效':'游客 · 档案保存在当前浏览器和本机'}}<br/>{{t.hex?.id==='wealth'&&t.phase==='play'?'本手最多投入':'每手最多投入'}} {{fmt(t.handCap)}}（含盲注）· 每次行动 {{t.turnSeconds}} 秒 · 超时自动过牌或弃牌</p>
             </template>
             <template v-else-if="panel==='events'">
               <div class="row log" v-for="e in [...t.events].reverse()" :key="e.id" :class="e.kind"><time>{{clock(e.time)}}</time>{{e.text}}</div>
@@ -275,11 +277,13 @@ onMounted(()=>{
                 </button>
                 <div class="details" v-if="expanded===r.hand">
                   <div class="tiny" v-if="r.board.length"><Card v-for="c in r.board" :key="c" :code="c"/></div>
-                  <div class="row" v-for="p in r.results" :key="p.id">{{p.name}}
+                  <div class="row" v-for="p in r.results" :key="p.id"><bdi>{{p.name}}</bdi>
                     <div class="tiny"><Card v-for="(c,k) in p.cards" :key="k" :code="c"/></div>
-                    {{p.rank}}<b class="push">{{signed(p.delta)}}
-                      <small v-if="p.bonus" class="hex-history">含加成 {{signed(p.bonus)}}</small>
+                    <span v-if="p.rank" class="rank">{{p.rank}}</span><b class="push">{{signed(p.delta)}}
+                      <small v-if="p.bonus" class="hex-history">{{p.bonus>0?'含加成':'含额外扣除'}} {{signed(p.bonus)}}</small>
+                      <small v-if="p.covered" class="hex-history">系统垫付 {{fmt(p.covered)}}</small>
                       <small v-if="p.refund" class="hex-history">另返 {{signed(p.refund)}}</small>
+                      <small v-if="p.snowReward" class="hex-history">互动另得 {{signed(p.snowReward)}}</small>
                     </b>
                   </div>
                   <div class="detail-log" v-for="(line,j) in r.log" :key="j">{{ line }}</div>
@@ -287,7 +291,7 @@ onMounted(()=>{
               </div>
             </template>
             <template v-else-if="panel==='guide'">
-              <p class="hint">从强到弱排列。用两张底牌与公共牌中的任意五张组成最强牌型。</p>
+              <p class="hint">从强到弱排列。{{t.hex?.id==='giant'?'先从三张手牌中选两张，再与公共牌组合。':'用两张手牌与公共牌组合。'}}自动取其中最强的五张。</p>
               <div v-for="([label,cards],i) in guide" :key="label" class="row">
                 <small>{{i+1}}</small><b>{{label}}</b>
                 <div class="tiny push"><Card v-for="c in cards.split(' ')" :key="c" :code="c"/></div>
@@ -312,6 +316,9 @@ onMounted(()=>{
     </div>
     <HexBallot v-if="t?.hexVote && status==='online'" :key="t.hexVote.id" :vote="t.hexVote"/>
     <HexIntro v-if="t?.phase==='intro' && t.hex && status==='online'" :hex="t.hex"/>
+    <PrismChoice v-if="opening && t?.hex?.id==='prism' && status==='online' && !t.watchOnly
+      && mine?.redraw==='pending' && !mine.away && mine.cards?.length===2"
+      :key="t.hand" :title="t.hex.title" :cards="mine.cards"/>
     <Transition name="veil"><div v-if="toast" role="status" class="toast">{{toast}}</div></Transition>
   </main>
 </template>

@@ -11,24 +11,30 @@ export type Tier = 'low' | 'medium' | 'high' | 'special'
 export type Gift = 'flower' | 'tomato' | 'egg' | 'tip'
 export const stickers = {beg:'求打赏', allin:'来梭哈', mercy:'放过我', shock:'这能输'} as const
 export type Sticker = keyof typeof stickers
-export interface Reaction { sender: number; target: number; item: Gift|Sticker; readyAt: number; amount?:number }
+export interface Reaction {
+  sender: number; target: number; item: Gift|Sticker; readyAt: number; otherReadyAt?: number
+  amount?: number; reward?: number
+}
 export interface Seat extends Player {
   available: number; handLimit: number; streak: number; canReceiveTip: boolean
   active: boolean; offline: boolean; away: boolean; leaving: boolean; cards?: string[]; bet?: number
   folded?: boolean; dealer?: boolean; action?: string; delta?: number; rank?: string; best?: string[]
-  tier?: Tier | null
-  redraw?: 'pending'|'kept'|'used'; hexIndex?: number; original?: string[]
+  tier?: Tier | null; bonus?: number
+  redraw?: 'pending'|'kept'|'used'; hexIndex?: number
   refund?: {version:number; amount:number}
 }
 export interface Hex {
-  id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'
+  id: 'basic'|'refresh'|'prism'|'mage'|'lone'|'blade'|'wealth'|'glass'|'science'|'ace'|'king'|'snow'|'giant'
   title: string; description: string; details?: string[]
   flopIndex?: number; flopCard?: string; remaining?: number
 }
 export interface Round {
   hand: number; board: string[]; mine: string[]; log: string[]; delta: number; date: string
   hex?: Pick<Hex,'id'|'title'>
-  results: {id: number; name: string; cards: string[]; rank: string; delta: number; bonus?:number; refund?:number}[]
+  results: {
+    id: number; name: string; cards: string[]; rank: string; delta: number
+    bonus?: number; refund?: number; covered?: number; snowReward?: number
+  }[]
 }
 export interface EventRow { id: number; text: string; kind: string; time: number }
 export interface HexVote {
@@ -49,7 +55,7 @@ export interface Snapshot {
   hexVotePending: boolean; canRequestHexVote: boolean
   legal: null|{call: number; min: number|null; max: number|null; matched: number; fold: boolean}
   board: string[]; pot: number; events: EventRow[]; blinds: number[]; deadline: number; now: number
-  awards: {id: number; pool: number; amount: number}[]; reactionReadyAt: number
+  awards: {id: number; pool: number; amount: number}[]; reactionReadyAt: number; reactionOtherReadyAt?: number
 }
 export const table = shallowRef<Snapshot>()
 export const ownQQ = ref('')
@@ -65,7 +71,22 @@ export const toast = ref('')
 export const now = ref(Date.now()/1000)
 export const reaction = shallowRef<Reaction>()
 const reactionReadyAt = ref(0)
-export const cooldown = computed(()=>reactionReadyAt.value > now.value ? 1 : 0)
+const otherReadyAt = ref(0)
+export const cooldown = computed(()=>otherReadyAt.value > now.value ? 1 : 0)
+export const throwCooldown = computed(()=>{
+  if (reactionReadyAt.value<=now.value) return 0
+  return reactionReadyAt.value<otherReadyAt.value ? .5 : 1
+})
+let throwTimer = 0
+function syncCooldown(readyAt:number, other=readyAt) {
+  reactionReadyAt.value = readyAt
+  otherReadyAt.value = other
+  clearTimeout(throwTimer)
+  // Refresh the half-second button between the regular clock ticks.
+  if (readyAt<other && readyAt>now.value) {
+    throwTimer = window.setTimeout(updateClock, Math.ceil((readyAt-offset)*1000-Date.now()))
+  }
+}
 export const remaining = computed(() => Math.max(0, (table.value?.deadline || 0) - now.value))
 export const seconds = computed(() => Math.ceil(remaining.value))
 export const fmt = (v: number) => v.toLocaleString('en-US')
@@ -134,12 +155,15 @@ export function send(type: string, data: object = {}) {
   ws.send(JSON.stringify({type, ...data}))
 }
 export const choosing = ref(false)
-export function redraw(refresh:boolean) {
-  if (!choosing.value && status.value==='online' && table.value?.phase==='opening'
-      && mine.value?.redraw==='pending' && seconds.value) {
-    choosing.value = true
-    send('redraw',{hand:table.value.hand,refresh})
-  }
+export function redraw(choice:boolean|number) {
+  const t = table.value, player = mine.value
+  if (choosing.value || status.value!=='online' || t?.phase!=='opening' || t.watchOnly
+      || player?.redraw!=='pending' || player.away || !seconds.value) return
+  const data = t.hex?.id==='refresh' && typeof choice==='boolean' ? {refresh:choice}
+    : t.hex?.id==='prism' && (choice===0 || choice===1) ? {index:choice} : null
+  if (!data) return
+  choosing.value = true
+  send('redraw',{hand:t.hand,...data})
 }
 function clearTable() {
   table.value = undefined
@@ -148,7 +172,7 @@ function clearTable() {
   ranking.value = []
   chat.value = []
   reaction.value = undefined
-  reactionReadyAt.value = 0
+  syncCooldown(0)
   listening.value = false
 }
 export function changeAccount() {
@@ -203,7 +227,7 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
       status.value = 'online'
       offset = msg.now - Date.now()/1000
       now.value = msg.now
-      reactionReadyAt.value = msg.reactionReadyAt || 0
+      syncCooldown(msg.reactionReadyAt || 0, msg.reactionOtherReadyAt)
       table.value = msg
       if (msg.phase!=='opening' || mine.value?.redraw!=='pending') choosing.value = false
       if (!msg.me.member || !['opening','play','result'].includes(msg.phase)) {
@@ -214,7 +238,7 @@ export function connect(identity?:{qq?:string;token?:string|null}) {
     if (msg.type === 'chatStatus') listening.value = msg.live
     if (msg.type === 'chat') chat.value = [...chat.value,...msg.items].slice(-30)
     if (msg.type === 'reaction') {
-      if (msg.sender === table.value?.me.id) reactionReadyAt.value = msg.readyAt
+      if (msg.sender === table.value?.me.id) syncCooldown(msg.readyAt, msg.otherReadyAt)
       reaction.value = msg
     }
     if (msg.type === 'ranking') ranking.value = msg.items

@@ -18,12 +18,13 @@ export function deal(root:HTMLElement, opening=false) {
   hands.forEach((pair,i) => {
     pair.querySelectorAll<HTMLElement>('.deal-card').forEach((el,j)=>{
       const card = el.getBoundingClientRect()
-      const delay = (i+j*hands.length)*.042
+      // Giant's third card follows both regular rounds and all five board backs.
+      const delay = j===2 ? 1.2+i*.046 : (i+j*hands.length)*.042
       gsap.fromTo(el,{x:rect.x+rect.width*.5-card.x-card.width/2,
         y:rect.y+rect.height*.45-card.y-card.height/2,opacity:0,scale:.36,rotation:-124},
         {x:0,y:0,scale:1,rotation:0,opacity:1,duration:.35,ease:'power3.out',delay,clearProps:'transform,opacity'})
       if(!el.classList.contains('concealed')) {
-        const reveal = el.matches('.other .exposed') ? 2.05 : .35+hands.length*.042+j*.13
+        const reveal = j===2 ? delay+.35 : el.matches('.other .exposed') ? 2.05 : .35+hands.length*.042+j*.13
         turn(el,reveal,16,j?1:-1)
       }
     })

@@ -15,15 +15,21 @@ import LakeFx from './LakeFx.vue'
 import TurnRing from './TurnRing.vue'
 import StackText from './StackText.vue'
 import HexBadge from './HexBadge.vue'
+import Fireworks from './Fireworks.vue'
+import LimitBurst from './LimitBurst.vue'
 
 const props = defineProps<{ t:Snapshot }>()
 const emit = defineEmits<{open:[name:string]}>()
 const stage = ref<HTMLElement>()
+const street = ref<HTMLElement>()
 const selected = ref<number>()
 const quickStickers = ref(false)
 const opening = computed(()=>props.t.phase==='opening')
 const locked = computed(()=>props.t.watchOnly || mine.value?.away || opening.value)
 const animateOpening = ref(false)
+const dealing = ref(false)
+const activeHex = computed(()=>dealing.value || props.t.phase==='intro' ? undefined : props.t.hex?.id)
+const flexRank = computed(()=>props.t.phase==='result' ? '' : activeHex.value==='ace' ? 'A' : activeHex.value==='king' ? 'K' : '')
 const community = computed(()=>{
   const {hex,board} = props.t
   const basic = hex?.id==='basic'
@@ -33,7 +39,7 @@ const community = computed(()=>{
     const exposed = hex?.id==='blade' && index===keep
     const vanish = basic && index<3 && index!==keep
     const code = board[i] ?? (exposed ? hex.flopCard : undefined) ?? (hex ? '?' : '')
-    return {index,code,exposed,vanish,prismatic:exposed || (basic && !vanish)}
+    return {index,code,exposed,vanish,prismatic:exposed || (basic && !vanish) || activeHex.value==='science'}
   })
 })
 const lone = computed(()=>{
@@ -62,6 +68,10 @@ function displayed(p:Seat) {
   return beforeShowdown.value?.seats.find(old=>old?.id===p.id) ?? p
 }
 const resolving = computed(()=>!!beforeShowdown.value)
+const limitEffect = computed(()=>{
+  const id = activeHex.value
+  if ((id==='wealth' || id==='glass') && (props.t.phase!=='result' || resolving.value)) return id
+})
 defineExpose({resolving})
 const celebrating = ref(false)
 const tiers:Tier[] = ['special','high','medium','low']
@@ -71,9 +81,8 @@ const tier = computed(()=>tiers.find(level=>winners.value.some(p=>p.tier===level
 const highlights = computed(() => new Set(winners.value.flatMap(w => w.best || [])))
 function winningCard(player:Seat, code:string, index:number) {
   if (!winnerIds.value.has(player.id) || !player.best?.includes(code)) return false
-  // A prism replacement can duplicate a board card or its neighbour. Mark only
+  // A transformed card can duplicate a board card or its neighbour. Mark only
   // as many copies as the winning five actually used, preferring the board.
-  if (props.t.hex?.id!=='prism') return true
   const used = props.t.board.filter(c=>c===code).length + (player.cards?.slice(0,index).filter(c=>c===code).length ?? 0)
   return player.best.filter(c=>c===code).length > used
 }
@@ -98,6 +107,7 @@ function reset(){
   beforeShowdown.value = undefined
   celebrating.value = false
   animateOpening.value = false
+  dealing.value = false
 }
 function onVisibility(){ if(document.hidden) reset() }
 onMounted(()=>document.addEventListener('visibilitychange',onVisibility))
@@ -111,7 +121,8 @@ function toss(start:Element, end:Element, delay=0) {
   const from = start.getBoundingClientRect(), to = end.getBoundingClientRect()
   const chip = document.createElement('i')
   chip.className = 'chip gold flying'
-  document.body.append(chip)
+  // Keep payouts inside the table's stacking context, below open dialogs.
+  stage.value!.append(chip)
   gsap.fromTo(chip,{x:from.x+from.width/2-10,y:from.y+from.height/2-10,scale:.5,opacity:0},
     {delay,duration:.48,x:to.x+to.width/2-10,y:to.y+to.height/2-10,
       scale:1,opacity:1,rotation:270,ease:'power2.out',onComplete:()=>chip.remove(),onInterrupt:()=>chip.remove()})
@@ -125,9 +136,14 @@ watch(()=>props.t, async (n,o) => {
     return
   }
   if(fresh || n.phase==='idle' || n.phase==='starting') reset()
-  if (fresh && opening.value && motion.value && !document.hidden) animateOpening.value = true
-  if (!opening.value) animateOpening.value = false
-  const swaps = n.hex?.id==='refresh' && !fresh ? n.seats.filter(p=>p?.redraw==='used'
+  if (fresh && opening.value && motion.value && !document.hidden) {
+    animateOpening.value = true
+    dealing.value = true
+    // Give both rounds and all five backs time to land even at a full table.
+    animations.add(()=>{ gsap.delayedCall(1.52,()=>dealing.value=false) })
+  }
+  if (!opening.value) animateOpening.value = dealing.value = false
+  const swaps = (n.hex?.id==='refresh' || n.hex?.id==='prism') && !fresh ? n.seats.filter(p=>p?.redraw==='used'
     && o.seats.some(prev=>prev?.id===p.id && prev.redraw==='pending')) : []
   const changed = fresh || end || n.phase!==o.phase || n.version!==o.version || swaps.length
   if (!changed || document.hidden) return
@@ -149,8 +165,8 @@ watch(()=>props.t, async (n,o) => {
   animations.add(()=>{
     if (fresh && !end) deal(root,opening.value)
     for (const p of swaps) {
-      const pair = p && seat(p.id)?.querySelectorAll('.turn-card')
-      if (pair) gsap.fromTo(pair,{rotationY:540, rotationZ:-15, y:-10, scale:.7},
+      const cards = p && seat(p.id)?.querySelectorAll('.prismatic .turn-card')
+      if (cards?.length) gsap.fromTo(cards,{rotationY:540, rotationZ:-15, y:-10, scale:.7},
         {rotationY:0,rotationZ:0,y:0,scale:1,duration:.6,stagger:.08,ease:'power2.out',clearProps:'transform'})
     }
     const wait = boardCards(root,fresh ? 0 : o.board.length)
@@ -180,7 +196,8 @@ function fold(el:Element, done:()=>void) {
 
 <template>
   <div ref="stage" class="poker-table" :data-tier="tier" :data-hex="t.hex?.id" :class="{'hex-opening':animateOpening}">
-    <LakeFx v-if="motion"/>
+    <Fireworks v-if="motion && activeHex==='snow' && t.phase!=='result'"/>
+    <LakeFx v-else-if="motion"/>
     <VictoryFx v-if="celebrating && tier && stage" :root="stage" :tier="tier" @done="celebrating=false"/>
     <div class="rail">
       <div v-if="lone" class="lone-aura" :style="{'--heat':lone.bonus}" aria-hidden="true"/>
@@ -241,9 +258,9 @@ function fold(el:Element, done:()=>void) {
             :class="{prismatic:card.prismatic, exposed:card.exposed}"/>
         </div>
       </div>
-      <div class="street">
+      <div ref="street" class="street">
         <HexBadge v-if="t.hex" :key="t.hand" :hex="t.hex"/>
-        <span>{{opening?(t.hex?.id==='refresh'?'换牌中':'发牌中'):t.street}}</span>
+        <span>{{opening?(t.hex?.id==='refresh'?'换牌中':t.hex?.id==='prism'?'选牌中':'发牌中'):t.street}}</span>
         <span v-if="tag && !opening" class="street-tag"> · {{tag}}<template v-if="t.phase==='result'"> {{ seconds }}s</template></span>
       </div>
     </div>
@@ -253,13 +270,13 @@ function fold(el:Element, done:()=>void) {
       <button v-if="!p" class="empty" :disabled="locked" :title="locked?undefined:t.hexActive?'邀请玩家':'邀请玩家或添加陪练'" :aria-label="`空位 ${i+1}`" @click="open('invite')"><Plus v-if="!locked"/></button>
       <template v-else>
         <Transition :css="false" @leave="fold">
-          <div v-if="p.cards?.length && (!p.folded||p.id===t.me.id)" :key="t.hand" class="pocket" :class="{discarded:p.folded}">
+          <div v-if="p.cards?.length && (!p.folded||p.id===t.me.id)" :key="t.hand" class="pocket" :class="{discarded:p.folded, triple:p.cards.length===3}">
             <div v-for="(c,k) in p.cards" :key="k" class="flying-card">
-              <DealCard :code="c" :high="winningCard(p,c,k)"
-                :original="animateOpening && t.hex?.id==='prism' && p.hexIndex===k?p.original?.[k]:undefined"
-                :class="{prismatic:p.hexIndex===k || p.redraw==='used', exposed:t.hex?.id==='blade' && p.hexIndex===k}"/>
+              <DealCard :code="c" :high="winningCard(p,c,k)" :key="t.hex?.id==='prism' && p.hexIndex===k ? 'prism':'dealt'"
+                :wild="p.id===t.me.id && c[0]===flexRank"
+                :class="{prismatic:k===2 || p.hexIndex===k || (t.hex?.id==='refresh' && p.redraw==='used'), third:k===2, exposed:t.hex?.id==='blade' && p.hexIndex===k}"/>
             </div>
-            <button v-if="opening && p.id===t.me.id && p.redraw==='pending'" class="redraw" aria-label="刷新手牌"
+            <button v-if="opening && t.hex?.id==='refresh' && p.id===t.me.id && p.redraw==='pending'" class="redraw" aria-label="刷新手牌"
               title="刷新两张手牌" :disabled="choosing || !seconds" @click="redraw(true)"><RefreshCw/>刷新</button>
           </div>
         </Transition>
@@ -277,15 +294,22 @@ function fold(el:Element, done:()=>void) {
           </div>
           <span class="player-info">
             <strong><span>{{p.name}}</span></strong>
-            <StackText :key="`${t.hand}-${p.id}`" :player="displayed(p)"/>
-            <span class="available" :title="(t.phase==='play'||opening) && p.active?'本手剩余筹码 / 本手带入额度':'下一手可用筹码 / 带入额度'">{{displayed(p).available}}/{{displayed(p).handLimit}}</span>
+            <StackText :key="`${t.hand}-${p.id}`" :player="displayed(p)"
+              :refund-source="t.hex?.id==='basic' && p.id===t.me.id ? street : undefined">
+              <span class="available" :class="p.active && limitEffect"
+                :title="(t.phase==='play'||opening) && p.active?'本手剩余筹码 / 本手带入额度':'下一手可用筹码 / 带入额度'">
+                {{displayed(p).available}}/{{displayed(p).handLimit}}
+                <LimitBurst v-if="animateOpening && p.active && limitEffect" :coins="limitEffect==='wealth'"/>
+              </span>
+            </StackText>
           </span>
           <small v-if="!t.paused && p.id===t.actor" class="timer">{{Math.min(seconds,p.bot?3:t.turnSeconds)}}s</small>
         </button>
         <button v-if="p.id===t.me.id && !opening && (!locked || t.refillsLeft!==null)" class="self-stickers"
           aria-label="发送表情包" title="发送表情包" :aria-expanded="quickStickers && selected===p.id"
           @click="select(p.id,true)"><SmilePlus/></button>
-        <div v-if="p.leaving||p.offline||p.away||p.active||p.stack<=0||t.phase==='play'" class="seat-label">
+        <div v-if="p.leaving||p.offline||p.away||p.active||p.stack<=0||t.phase==='play'" class="seat-label"
+          :title="p.bonus && !resolving?`含${p.bonus>0?'加成':'额外扣除'} ${signed(p.bonus)}`:undefined">
           {{p.leaving?'本手后离座':p.delta!=null&&!resolving?signed(p.delta):p.away?'暂离托管':p.offline?(p.active?'离线托管':'已离线'):!p.active?(p.stack<=0?'等待补充':'下手加入'):p.folded?'弃牌':p.id===t.actor?'行动中':!p.available?'全下':p.action||''}}
         </div>
         <div v-if="p.bet" class="wager"><i class="chip"/>{{fmt(p.bet)}}</div>

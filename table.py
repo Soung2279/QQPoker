@@ -17,6 +17,8 @@ TURN_SECONDS = 25
 RECONNECT_GRACE = 12
 OFFLINE_LIMIT = 10 * 60
 REACTION_SECONDS = 1
+SNOW_SECONDS = .5
+SNOW_REWARD = 10
 STICKERS = ("beg", "allin", "mercy", "shock")
 TIP_SELECTION_SECONDS = 30
 TIP_ANIMATION_SECONDS = 2.3
@@ -399,8 +401,9 @@ class Table:
         for text in self.hand.log:
             self.notice(text, "bet")
         if self.hand.opening:
-            for pid in self.away & self.hand.redraws.keys():
-                self.hand.redraws[pid] = "kept"
+            for p in ready:
+                if p.id in self.away and p.id in self.hand.redraws:
+                    self.hand.redraw(p, random.randrange(2) if selected == "prism" else False)
             self.deadline = time.time() + (REFRESH_SECONDS if self.hand.redraws else OPENING_SECONDS)
         else:
             self.advance(1.3)
@@ -564,8 +567,20 @@ class Table:
             raise ValueError("请向其他在线在座玩家打赏")
         return recipient
 
-    def check_cooldown(self, p, now):
-        if self.reaction_until.get(p.id, 0) > now:
+    @property
+    def snowing(self):
+        h = self.hand
+        return bool(h and h.hex_id == "snow" and not h.opening and not h.summary)
+
+    def reaction_deadlines(self, pid):
+        # A throw may be repeated sooner, but never shortens the cooldown
+        # of stickers, tips or any interaction after settlement.
+        throw, other = self.reaction_until.get(pid, (0, 0))
+        return (throw if self.snowing else other), other
+
+    def check_cooldown(self, p, now, *, throwing=False):
+        throw, other = self.reaction_deadlines(p.id)
+        if (throw if throwing else other) > now:
             raise ValueError("表情冷却中，请稍后再试")
 
     def begin_tip(self, p, target):
@@ -583,6 +598,7 @@ class Table:
     def react(self, p, data):
         target, item = data.get("target"), data.get("item")
         sticker = item in STICKERS
+        throwing = item in ("flower", "tomato", "egg")
         self.check_access(p, "sticker" if sticker else "reaction")
         if p not in self.seats or type(target) is not int:
             raise ValueError("请选择在座玩家")
@@ -593,14 +609,14 @@ class Table:
             if self.settling:
                 raise ValueError("钻石结算中，请稍后再试")
             recipient = self.tip_target(p, target)
-        elif item in ("flower", "tomato", "egg"):
-            if target == p.id or not any(v.id == target and not self.watching(v) and not self.managed(v)
-                                         for v in self.people()):
+        elif throwing:
+            recipient = next((v for v in self.people() if v.id == target), None)
+            if target == p.id or not recipient or self.watching(recipient) or self.managed(recipient):
                 raise ValueError("请向其他在座玩家发送表情")
         else:
             raise ValueError("未知表情")
         now = time.monotonic()
-        self.check_cooldown(p, now)
+        self.check_cooldown(p, now, throwing=throwing)
         event = dict(type="reaction", sender=p.id, target=target, item=item)
         if item == "tip":
             if (self.tip_pair != (p.id, target) or self.tip_until <= now
@@ -613,9 +629,23 @@ class Table:
             event["amount"] = amount
             self.notice(f"{p.name} 向 {recipient.name} 打赏了 {amount:,} 分", "tip")
             self.schedule()
-        self.reaction_until = {k: v for k, v in self.reaction_until.items() if v > now}
-        self.reaction_until[p.id] = now + REACTION_SECONDS
-        event["readyAt"] = time.time() + REACTION_SECONDS
+        elif throwing and self.snowing:
+            # Both parties are seated participants: check_access and the
+            # target check above exclude spectators and managed seats.
+            try:
+                self.store.snow_reward(p, recipient, SNOW_REWARD)
+            except sqlite3.Error:
+                raise ValueError("互动奖励写入失败，表情未发送，请重试") from None
+            rewards = self.hand.snow_rewards
+            for pid in (p.id, target):
+                rewards[pid] = rewards.get(pid, 0) + SNOW_REWARD
+            event["reward"] = SNOW_REWARD
+        delay = SNOW_SECONDS if "reward" in event else REACTION_SECONDS
+        now, sent = time.monotonic(), time.time()
+        self.reaction_until = {k: v for k, v in self.reaction_until.items() if v[1] > now}
+        self.reaction_until[p.id] = (now + delay, now + REACTION_SECONDS)
+        event["readyAt"] = sent + delay
+        event["otherReadyAt"] = sent + REACTION_SECONDS
         return event
 
     def command(self, p, data):
@@ -630,7 +660,9 @@ class Table:
             if (not h or type(data.get("hand")) is not int or h.number != data["hand"]
                     or time.time() >= self.deadline or self.managed(p)):
                 raise ValueError("本手刷新已结束")
-            h.redraw(p, data.get("refresh"))
+            if "index" in data and "refresh" in data:
+                raise ValueError("请按本手规则选择刷新方式")
+            h.redraw(p, data.get("index" if h.hex_id == "prism" else "refresh"))
             if "pending" not in h.redraws.values():
                 self.deadline = time.time() + .85
         elif kind == "move":
@@ -719,7 +751,8 @@ class Table:
             else:
                 seat["available"] = seat["handLimit"] = hand_limit(v.stack)
             seats.append(seat)
-        remaining = self.reaction_until.get(p.id, 0) - time.monotonic()
+        throw, other = self.reaction_deadlines(p.id)
+        mono, now = time.monotonic(), time.time()
         watching = self.watching(p)
         left = self.refills_left(p)
         tip = None
@@ -743,15 +776,17 @@ class Table:
         return dict(type="table", me=p.profile(), seats=seats, hand=self.number, blinds=BLINDS,
                     framePrices=FRAME_PRICES, ownedFrames=p.owned_frames.copy(),
                     weeklyDue=self.weekly_due, settling=self.settling, settlementVersion=self.settlement_version,
-                    handCap=HAND_CAP, refillAmount=REFILL, turnSeconds=TURN_SECONDS,
+                    handCap=h.cap if h and not h.summary else HAND_CAP,
+                    refillAmount=REFILL, turnSeconds=TURN_SECONDS,
                     watchOnly=watching, paused=self.paused_since is not None,
                     canRefill=bool(left), refillsLeft=left,
                     tip=tip, tipBusy=self.tip_until > time.monotonic(), tipLimit=p.tip_limit,
-                    reactionReadyAt=time.time() + remaining if remaining > 0 else 0,
+                    reactionReadyAt=now + (throw - mono) if throw > mono else 0,
+                    reactionOtherReadyAt=now + (other - mono) if other > mono else 0,
                     phase=phase, hexVote=ballot, hexActive=self.hex_active, hex=mechanism,
                     hexVotePending=self.hex_vote_pending, canRequestHexVote=self.can_request_hex_vote(p),
                     queue=self.queue.index(p)+1 if p in self.queue else 0,
-                    now=time.time(), deadline=self.action_deadline(), events=list(self.events),
+                    now=now, deadline=self.action_deadline(), events=list(self.events),
                     version=h.version if h else 0, board=h.board if h else [],
                     actor=h.actor.id if h and h.actor else None, street=h.street if h else "",
                     legal=h.legal() if h and h.actor == p and not self.managed(p) else None,

@@ -329,6 +329,17 @@ class Store:
             self._adjust(player, amount, 0)
         player.stack += amount
 
+    def snow_reward(self, sender, recipient, amount):
+        """Both accounts must receive the throw reward or neither does."""
+        if (sender.bot or recipient.bot or sender.id == recipient.id
+                or type(amount) is not int or amount <= 0):
+            raise ValueError("无效的互动奖励")
+        with self.db:
+            self._adjust(sender, amount, 0)
+            self._adjust(recipient, amount, 0)
+        sender.stack += amount
+        recipient.stack += amount
+
     def refill(self, player):
         if player.stack > 0 or player.bot:
             raise ValueError("筹码用尽后才能补充")
