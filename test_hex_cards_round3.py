@@ -141,37 +141,46 @@ class RoundThreeCardsTest(unittest.TestCase):
         self.assertEqual(history.user_defined_fields["_extras"], "".join(deck.board5[:3]))
         self.check_replay(deck)
 
-    def test_restricted_decks_use_all_eligible_cards_before_any_supplement(self):
+    def test_color_restriction_applies_to_holes_and_board_without_duplicates(self):
         for n in range(2, 11):
-            for kind, ranks in (("numbers", "23456789T"), ("faces", "JQKA")):
+            for kind, suits in (("numbers", "cs"), ("faces", "dh")):
                 with self.subTest(kind=kind, seats=n):
                     deck = deal(kind, [100] * n)
                     codes = [c for pair in deck.cards for c in pair] + deck.board5
                     self.assertEqual(len(codes), n * 2 + 5)
-                    self.assertTrue(all(c[0] in ranks for c in codes))
-                    primary = codes[:4 * len(ranks)]
-                    extra = codes[len(primary):]
-                    self.assertEqual(len(set(primary)), len(primary))
-                    self.assertEqual(len(set(extra)), len(extra))
-                    self.assertTrue(set(extra) <= set(primary))
+                    self.assertTrue(all(c[1] in suits for c in codes))
+                    self.assertEqual(len(set(codes)), len(codes))
+                    if n == 10:
+                        self.assertEqual({c[0] for c in codes}, set("23456789TJQKA"))
                     deck.state.complete_bet_or_raise_to(100)
                     check_down(deck)
                     self.assertFalse(deck.fate_pending)
                     self.assertEqual(board(deck.state), deck.board5)
                     self.assertEqual(len(deck.state.burn_cards), 3)
                     fields = HexHistory.loads(deck.phh()).user_defined_fields
-                    self.assertEqual(fields.get("_extras", ""), "".join(extra))
+                    self.assertNotIn("_extras", fields)
                     self.check_replay(deck)
 
-    def test_all_seven_equal_ranks_use_quads_without_a_kicker(self):
-        primary = "AcAd JcJd JhJs QcQd QhQs KcKd KhKs AhAs"
-        with patch("hex_cards.random.sample", return_value=list(pk.Card.clean("AcAdAh"))):
-            deck = deal("faces", [100] * 7, primary)
-        deck.state.complete_bet_or_raise_to(100)
-        check_down(deck)
-        self.assertEqual(deck.rank(0, deck.board5)[0], "四条")
-        self.assertEqual(high_rank([], deck.board5, PrismHand)[0], "四条")
-        self.assertEqual(deck.state.stacks, [0, 0, 0, 0, 0, 350, 350])
+    def test_legacy_faces_replays_seven_equal_ranks_without_a_kicker(self):
+        history = HexHistory.loads("""
+variant = 'NT'
+ante_trimming_status = false
+antes = [0, 0, 0, 0, 0, 0, 0]
+blinds_or_straddles = [10, 20, 0, 0, 0, 0, 0]
+min_bet = 20
+starting_stacks = [100, 100, 100, 100, 100, 100, 100]
+actions = [
+    'd dh p1 AcAd', 'd dh p2 JcJd', 'd dh p3 JhJs', 'd dh p4 QcQd',
+    'd dh p5 QhQs', 'd dh p6 KcKd', 'd dh p7 KhKs', 'p3 cbr 100',
+    'p4 cc', 'p5 cc', 'p6 cc', 'p7 cc', 'p1 cc', 'p2 cc', 'p3 sm JhJs',
+    'p4 sm QcQd', 'p5 sm QhQs', 'p6 sm KcKd', 'p7 sm KhKs', 'p1 sm AcAd',
+    'p2 sm JcJd', 'd db AhAsAc', 'd db Ad', 'd db Ah'
+]
+_hex = 'faces'
+_extras = 'AcAdAh'
+""")
+        state = list(history)[-1]
+        self.assertEqual(high_rank([], board(state), PrismHand)[0], "四条")
+        self.assertEqual(state.stacks, [0, 0, 0, 0, 0, 350, 350])
         self.assertLess(PrismHand("KcKdKhKsAs"), PrismHand("AcAdAhAsAc"))
         self.assertLess(PrismHand("AcAdAhAsAc"), PrismHand("AcAdAhAs2c"))
-        self.check_replay(deck)

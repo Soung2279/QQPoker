@@ -39,7 +39,7 @@ class HexAccountingTest(unittest.TestCase):
         h = self.deal("basic", [1000, 1000], "KhKd AhAd 2s4d8h9cQs")
         loser, winner = h.players
         with patch.object(self.store, "refund", wraps=self.store.refund) as instant_credit:
-            for amount in (101, 55, 35, 45):
+            for amount in (101, 56, 36, 43):
                 h.act("raise", amount, store=self.store)
                 h.act("call", store=self.store)
                 if amount == 101:
@@ -50,18 +50,18 @@ class HexAccountingTest(unittest.TestCase):
             h.settle(self.store)
             instant_credit.assert_not_called()
 
-        # Four odd contributions total 236: round once, not once per bet.
+        # Four uneven contributions total 236: round once, not once per bet.
         self.assertEqual(h.summary["awards"], [dict(id=winner.id, pool=0, amount=472)])
-        for p, stack, delta, rate in [(loser, -18, -236, -100), (winner, 2254, 236, 100)]:
+        for p, stack, delta, rate in [(loser, -89, -236, -100), (winner, 2183, 236, 100)]:
             view = h.seat_view(p, p.id)
-            self.assertEqual(view["refund"], dict(amount=118, version=h.version))
+            self.assertEqual(view["refund"], dict(amount=47, version=h.version))
             self.assertNotIn("refund", h.seat_view(p, -1))
             self.assertEqual((view["stack"], view["delta"]), (stack, delta))
             history = self.store.history(p.id)[0]
             row = next(r for r in history["results"] if r["id"] == p.id)
             self.assertNotIn("bonus", row)
             self.assertEqual((row["invested"], row["refund"], row["stack"], history["delta"]),
-                             (236, 118, stack, delta))
+                             (236, 47, stack, delta))
             for account in (p, self.store.find(self.tokens[p.id])):
                 self.assertEqual((account.stack, account.score, account.counted_score, account.rate_sum),
                                  (stack, delta, delta, rate))
@@ -76,7 +76,7 @@ class HexAccountingTest(unittest.TestCase):
         self.assertEqual([a["amount"] for a in h.summary["awards"]], [153, 102])
         self.assertEqual([(r["invested"], r["refund"], r["delta"], r["stack"])
                           for r in h.summary["results"]],
-                         [(51, 25, 102, 178), (102, 51, 0, 153), (102, 51, -102, 149)])
+                         [(51, 10, 102, 163), (102, 20, 0, 122), (102, 20, -102, 118)])
         self.assertEqual([p.wins for p in h.players], [1, 0, 0])
 
     def test_basic_blind_walk_rolls_back_and_retries_without_double_credit(self):
@@ -100,9 +100,9 @@ class HexAccountingTest(unittest.TestCase):
         db.execute("DROP TRIGGER reject_second")
         h.settle(self.store)
         self.assertEqual([(p.stack, p.score, p.hands) for p in (small, big, button)],
-                         [(995, -10, 0), (1015, 10, 0), (1000, 0, 0)])
+                         [(992, -10, 0), (1012, 10, 0), (1000, 0, 0)])
         self.assertEqual([r.get("refund") for r in self.store.history(small.id)[0]["results"]],
-                         [5, 5, None])
+                         [2, 2, None])
         self.assertNotIn("refund", h.seat_view(button, button.id))
         with self.assertRaises(RuntimeError):
             h.settle(self.store)
@@ -173,19 +173,19 @@ class HexAccountingTest(unittest.TestCase):
             h.act("call")
         h.settle(self.store)
         loser, winner = h.players
-        self.assertEqual(h.summary["awards"], [dict(id=winner.id, pool=0, amount=2600)])
-        self.assertEqual((loser.stack, winner.stack), (-300, 2600))
-        for p, bonus, delta in [(loser, -300, -1300), (winner, 600, 1600)]:
+        self.assertEqual(h.summary["awards"], [dict(id=winner.id, pool=0, amount=2300)])
+        self.assertEqual((loser.stack, winner.stack), (-100, 2300))
+        for p, bonus, delta in [(loser, -100, -1100), (winner, 300, 1300)]:
             history = self.store.history(p.id)[0]
             row = next(r for r in history["results"] if r["id"] == p.id)
             self.assertEqual((row["invested"], row["bonus"], history["delta"]), (1000, bonus, delta))
             saved = self.store.find(self.tokens[p.id])
             self.assertEqual((saved.stack, saved.score, saved.counted_score), (p.stack, delta, delta))
         self.store.refill(loser)
-        self.assertEqual((loser.stack, loser.score), (1700, -1300))
+        self.assertEqual((loser.stack, loser.score), (1900, -1100))
 
     def test_fold_awards_include_matched_wager_only(self):
-        for kind, gross, loser_score in [("glass", 52, -26), ("giant", 46, -20)]:
+        for kind, gross, loser_score in [("glass", 46, -22), ("giant", 43, -20)]:
             with self.subTest(kind=kind):
                 h = self.deal(kind, [1000, 1000])
                 h.act("raise", 900)
@@ -196,8 +196,8 @@ class HexAccountingTest(unittest.TestCase):
                 self.assertEqual([r["invested"] for r in h.summary["results"]], [20, 20])
 
     def test_main_and_side_pots_round_only_once_per_winner(self):
-        for kind, totals, scores in [("glass", [198, 133], [-66, -132, 229]),
-                                     ("giant", [175, 118], [-51, -102, 191])]:
+        for kind, totals, scores in [("glass", [175, 118], [-56, -112, 191]),
+                                     ("giant", [165, 110], [-51, -102, 173])]:
             with self.subTest(kind=kind):
                 h = self.deal(kind, [51, 102, 200], "7c6s KhKd AhAd 2s4d8h9cQs 3d5s2d")
                 h.act("raise", 200)
@@ -215,8 +215,8 @@ class HexAccountingTest(unittest.TestCase):
         h.act("call")
         h.act("call")
         h.settle(self.store)
-        self.assertEqual([r["bonus"] for r in h.summary["results"]], [81, 6, -30])
-        self.assertEqual([p.score for p in h.players], [261, -74, -130])
+        self.assertEqual([r["bonus"] for r in h.summary["results"]], [40, 3, -10])
+        self.assertEqual([p.score for p in h.players], [220, -77, -110])
 
     def test_glass_split_pot_uses_each_share_and_charges_folded_player(self):
         h = self.deal("glass", [1000] * 3, "2s3c 4c4h 7d7c ThJhQhKhAh")
@@ -225,5 +225,5 @@ class HexAccountingTest(unittest.TestCase):
         while h.actor:
             h.act("call")
         h.settle(self.store)
-        self.assertEqual([r["bonus"] for r in h.summary["results"]], [-3, 7, 7])
-        self.assertEqual([p.score for p in h.players], [-13, 12, 12])
+        self.assertEqual([r["bonus"] for r in h.summary["results"]], [-1, 3, 3])
+        self.assertEqual([p.score for p in h.players], [-11, 8, 8])

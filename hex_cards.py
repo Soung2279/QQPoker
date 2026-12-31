@@ -166,7 +166,7 @@ def _configure(game, kind, upgrade_rank=None):
         game.streets = pre, replace(flop, board_dealing_count=1), turn, river
     elif kind == "prism":
         game.hand_types = (PrismHand,)
-    elif kind in ("fate", "faces"):
+    elif kind == "fate":
         game.hand_types = (_per_deal(PrismHand),)
     elif kind == "upgrade":
         game.hand_types = (_per_deal(_upgrade_hand(upgrade_rank)),)
@@ -184,6 +184,9 @@ class HexHistory(pk.HandHistory):
         kind = self.user_defined_fields.get("_hex")
         if kind in LEGACY_UPGRADES:
             return _configure(super().create_game(), "upgrade", LEGACY_UPGRADES[kind])
+        # Old faces deals could draw duplicates from a second JQKA deck.
+        if kind == "faces" and self.user_defined_fields.get("_extras"):
+            return _configure(super().create_game(), "prism")
         return _configure(super().create_game(), kind, self.user_defined_fields.get("_upgrade_rank"))
 
     def create_state(self):
@@ -215,7 +218,13 @@ class HexCards:
         if kind == "fate":
             self.state.automations = tuple(a for a in self.game.automations if a != pk.Automation.CARD_BURNING)
         if kind in ("numbers", "faces"):
-            self._restrict_deck(NUMBERS if kind == "numbers" else FACES, 2 * len(stacks) + 5)
+            # Keep the original wire IDs. At most 25 of 26 matching cards
+            # are dealt; the unused color stays available for burns.
+            suits = "cs" if kind == "numbers" else "dh"
+            deck = self.state.deck_cards
+            ordered = sorted(deck, key=lambda card: card.suit not in suits)
+            deck.clear()
+            deck.extend(ordered)
         if kind == "science":
             ranks = random.choice((NUMBERS, FACES))
             deck = self.state.deck_cards
@@ -240,19 +249,6 @@ class HexCards:
 
     def _draw(self, count):
         return [repr(self.state.deck_cards.popleft()) for _ in range(count)]
-
-    def _restrict_deck(self, ranks, count):
-        # Reserve eligible cards in shuffled order. At 6+ seats the face
-        # deck runs out on the board; at 9+ even the last holes need extras.
-        deck = self.state.deck_cards
-        eligible = [card for card in deck if card.rank in ranks]
-        reserved = eligible[:count]
-        for card in reserved:
-            deck.remove(card)
-        if len(reserved) < count:
-            self._extra_slots.update(range(len(reserved), count))
-            reserved += random.sample(eligible, count - len(reserved))
-        deck.extendleft(reversed(reserved))
 
     def _materialize(self, codes, offset):
         return [_ExtraCard(card.rank, card.suit, pos) if pos in self._extra_slots else card

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { Shrink, RefreshCw, Gem, WandSparkles, Flame, Swords, Coins, Zap, FlaskConical,
-  Shuffle, Spade, Dice2, Crown, Snowflake, Layers3, Castle, Dices, Binary, FlameKindling, Eclipse } from 'lucide-vue-next'
+  Shuffle, Spade, Dice2, Crown, Snowflake, Layers3, Castle, Dices, Heart, Eclipse } from 'lucide-vue-next'
 
 defineProps<{kind:string}>()
 const icons:Record<string,typeof Gem> = {
   basic:Shrink, refresh:RefreshCw, prism:Gem, mage:WandSparkles, lone:Flame, blade:Swords,
   wealth:Coins, glass:Zap, science:FlaskConical, upgrade:Shuffle, snow:Snowflake, giant:Layers3,
   ace:Spade, two:Dice2, king:Crown,
-  stand:Castle, fate:Dices, numbers:Binary, faces:FlameKindling, duality:Eclipse
+  stand:Castle, fate:Dices, numbers:Spade, faces:Heart, duality:Eclipse
 }
 </script>
 

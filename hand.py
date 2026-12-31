@@ -10,7 +10,7 @@ import pokerkit as pk
 
 from astrbot_plugin_qqpoker.records import round_stats, victory_tier
 from hex_cards import FATE_TARGETS, HexCards, HexHistory, high_rank
-from hex_rewards import (BASIC_RATE, DUAL_BLACK, DUAL_RED, GIANT_RATE, GLASS_RATE, LONE_STEP,
+from hex_rewards import (BASIC_RATE, DUAL_BLACK, DUAL_RED, GIANT_RATE, GLASS_LOSS_RATE, GLASS_WIN_RATE, LONE_STEP,
                          MAGE_RATE, SNOW_REWARD, SNOW_THROW_LIMIT, STAND_STEP, WEALTH_CREDIT,
                          account_payoff, dual_rewards, lone_percent, mage_refund, settlement_bonuses,
                          stand_bonus)
@@ -67,9 +67,9 @@ HEX_POOL = {
         f"比如你带入 200，就能下 {200 + WEALTH_CREDIT:,}。即使全输，你也只亏 200，多出的 {WEALTH_CREDIT:,} 由系统承担。",
         "赢的筹码照常到账，得分按实际输赢算。临时筹码不能打赏，这手结束就收回。",
     )),
-    "glass": HexRule("玻璃大炮", f"分到底池多拿 {GLASS_RATE}%，没分到多扣投入的 {GLASS_RATE}%。", (
-        f"只要分到筹码，就按你从主池和边池分到的总额再奖 {GLASS_RATE}%。一分没拿到，就按实际投入再扣 {GLASS_RATE}%，弃牌也算。",
-        f"比如两人各下 500。赢家拿走 1,000，再奖 {10 * GLASS_RATE}；输家除了输掉 500，还要再扣 {5 * GLASS_RATE}。",
+    "glass": HexRule("玻璃大炮", f"分到底池多拿 {GLASS_WIN_RATE}%，没分到多扣投入的 {GLASS_LOSS_RATE}%。", (
+        f"只要分到筹码，就按你从主池和边池分到的总额再奖 {GLASS_WIN_RATE}%。一分没拿到，就按实际投入再扣 {GLASS_LOSS_RATE}%，弃牌也算。",
+        f"比如两人各下 500。赢家拿走 1,000，再奖 {10 * GLASS_WIN_RATE}；输家除了输掉 500，还要再扣 {5 * GLASS_LOSS_RATE}。",
         "没人跟注而退回的部分不算。奖惩只算一次，舍去小数，计入得分。余额低于或等于 0 时，要补到正数才能继续。",
     )),
     "science": HexRule("科学狂人", "公共牌全是数字或全是字母，手牌不限。", (
@@ -108,19 +108,19 @@ HEX_POOL = {
         f"满 {FATE_TRIPS:,}：立即停止投注，发 3 张同点数的牌。",
         "公共牌从另一副牌里发，可能和手牌完全一样。最后 2 张随机发，不受投注金额影响。",
     )),
-    "numbers": HexRule("物理转魔法", "只发数字牌：2～10。", (
-        "手牌和公共牌都只发 2 到 10，四种花色都有。这手最大的点数是 10。",
-        "全桌共用这 36 张牌，照常选最强的 5 张比大小。能凑出的最大顺子是 6、7、8、9、10。",
+    "numbers": HexRule("物理转魔法", "只发黑色牌：黑桃和梅花。", (
+        "手牌和公共牌都从 26 张黑桃和梅花里发。每种点数都有，同一张牌不会重复发。",
+        "凑同花仍要 5 张同一种花色。比如 3 张黑桃加 2 张梅花，虽然都是黑色，也不算同花。",
     )),
-    "faces": HexRule("魔法转物理", "只发字母牌：J、Q、K、A。", (
-        "手牌和公共牌都只有这 4 个点数，凑不出顺子。16 张字母牌发完后，从另一副牌里补，所以可能出现两张完全一样的牌。",
-        "同一点数最多按四条算。比如有 5 张 A、1 张 K 和 1 张 J，系统会用 4 张 A 配 1 张 K。",
-        "如果 7 张牌全是同一个点数，就没有别的牌可配。比四条时，第 5 张按最小算。",
+    "faces": HexRule("魔法转物理", "只发红色牌：红桃和方片。", (
+        "手牌和公共牌都从 26 张红桃和方片里发。每种点数都有，同一张牌不会重复发。",
+        "凑同花仍要 5 张同一种花色。比如 3 张红桃加 2 张方片，虽然都是红色，也不算同花。",
     )),
-    "duality": HexRule("物法皆修", f"看公共牌：每张红牌人人拿 {DUAL_RED:,}，每张黑牌赢家拿 {DUAL_BLACK}。", (
-        f"结算时只看翻开的公共牌。每张红桃或方片，所有拿到手牌的人各得 {DUAL_RED:,} 筹码，弃牌也有。",
-        f"每张黑桃或梅花，分到主池或边池的人各得 {DUAL_BLACK}。平分也拿全额，一个人赢了多个池只拿一份。",
-        f"比如翻出两红一黑就结束，人人拿 {2 * DUAL_RED:,}，赢家再拿 {DUAL_BLACK}，一共 {2 * DUAL_RED + DUAL_BLACK:,}。奖励只加余额，不加分。",
+    "duality": HexRule("物法皆修", f"公牌红多全员得 {DUAL_RED}，黑多赢家得 {DUAL_BLACK}，平手各发一半。", (
+        "结算时只数已翻开的公共牌。红桃、方片算红，黑桃、梅花算黑。没翻牌就结束，不发奖。",
+        f"红牌多：每人得 {DUAL_RED}，弃牌也有。\n黑牌多：只有赢家得 {DUAL_BLACK}。\n"
+        f"两红两黑：每人得 {DUAL_RED // 2}，赢家再得 {DUAL_BLACK // 2}，共 {(DUAL_RED + DUAL_BLACK) // 2}。",
+        "每人指这手拿到牌的人。分到主池或边池就算赢家，平分也拿全额。赢多个池只奖一次。奖励只加余额，不加分。",
     )),
 }
 

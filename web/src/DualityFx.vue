@@ -17,7 +17,11 @@ const flights = shallowRef<ReturnType<typeof layout>>([])
 const travel = .84
 const scatter = .89
 const delay = (i:number)=>.48 + i*.53
-const duration = delay(props.board.length-1)+travel+scatter
+const payoutAt = delay(props.board.length-1)+.3
+const duration = payoutAt+travel+scatter
+const colors = props.board.map(code=>/[hd]$/.test(code))
+const redCount = colors.filter(Boolean).length
+const blackCount = colors.length-redCount
 
 function layout(){
   const table = center(props.root)
@@ -28,11 +32,13 @@ function layout(){
   })
   return props.board.map((code,i)=>{
     const from = center(cards[i])
-    const red = /[hd]$/.test(code)
-    const targets = red ? [{...table,id:0}] : winners
+    const red = colors[i]
+    // Count every card, then launch just one award per qualifying color.
+    const pays = i===colors.lastIndexOf(red) && (red ? redCount>=blackCount : blackCount>=redCount)
+    const targets = !pays ? [] : red ? [{...table,id:0}] : winners
     return {
-      code, red, targets, delay:delay(i),
-      style:{left:`${from.x}px`,top:`${from.y}px`,'--delay':`${delay(i)}s`,'--travel':`${travel}s`}
+      code, red, targets,
+      style:{left:`${from.x}px`,top:`${from.y}px`,'--delay':`${delay(i)}s`,'--payout':`${payoutAt}s`,'--travel':`${travel}s`}
     }
   })
 }
@@ -43,7 +49,7 @@ const sparks = (count:number)=>Array.from({length:count},(_,i)=>{
   const reach = .38+rand(.66)
   return {dx:Math.cos(angle)*reach,dy:Math.sin(angle)*reach,spin:rand(tau),size:.045+rand(.057)}
 })
-const showers = props.board.map(code=>sparks(/[hd]$/.test(code) ? 36 : Math.max(9,Math.ceil(32/Math.max(1,props.paidIds.length)))))
+const showers = colors.map(red=>sparks(red ? 36 : Math.max(9,Math.ceil(32/Math.max(1,props.paidIds.length)))))
 let frame = 0
 let resize:ResizeObserver
 onMounted(()=>{
@@ -109,7 +115,7 @@ onMounted(()=>{
       coin(bg,width*d.x+unit*.11*Math.sin(9*p),p*(height+40)-20,d.size*unit,10*t+d.phase*13)
     }
     for(const [i,flight] of flights.value.entries()){
-      const p=(t-flight.delay-travel)/scatter
+      const p=(t-payoutAt-travel)/scatter
       if(p<0 || p>=1) continue
       const out=1-(1-p)**3
       fx.globalAlpha=Math.min(1,(1-p)*2.3)
@@ -152,7 +158,7 @@ canvas,.duality-fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:
   aspect-ratio:1;border-radius:50%;background:radial-gradient(closest-side,#fff 4%,var(--shine) 20%,var(--glow) 48%,transparent),
     repeating-conic-gradient(#fff9 0 4deg,transparent 4deg 20deg);
   mask:radial-gradient(closest-side,#000 45%,transparent);animation:flash .52s calc(var(--delay) - .22s) both}
-.dual-flight{position:absolute;translate:-50% -50%;animation:launch var(--travel) var(--delay) both;
+.dual-flight{position:absolute;translate:-50% -50%;animation:launch var(--travel) var(--payout) both;
   filter:drop-shadow(0 0 7px var(--glow))}
 .gift-icon{display:block;width:calc(var(--card)*1.28);height:auto;filter:none}
 @keyframes flash{

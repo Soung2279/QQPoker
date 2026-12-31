@@ -5,16 +5,16 @@ from collections import defaultdict
 
 
 # Rates are integer percentages; the rules shown to players use these too.
-BASIC_RATE = 50
-MAGE_RATE = (20, 40)
+BASIC_RATE = 20
+MAGE_RATE = (15, 30)
 LONE_STEP = 11
 WEALTH_CREDIT = 750
-GLASS_RATE = 30
-SNOW_REWARD = 2
+GLASS_WIN_RATE, GLASS_LOSS_RATE = 15, 10
+SNOW_REWARD = 10
 SNOW_THROW_LIMIT = 25
-GIANT_RATE = 15
+GIANT_RATE = 8
 STAND_BASE, STAND_STEP = 200, 225
-DUAL_RED, DUAL_BLACK = 80, 40
+DUAL_RED, DUAL_BLACK = 100, 200
 
 
 def account_payoff(hand, index: int) -> int:
@@ -50,11 +50,17 @@ def dual_rewards(hand, awards: list[dict]) -> dict[int, int]:
     if hand.hex_id != "duality":
         return {}
     board = hand.board
-    everyone = sum(card[-1] in "dh" for card in board) * DUAL_RED
-    extra = sum(card[-1] in "cs" for card in board) * DUAL_BLACK
+    if not board:
+        return {}
+    red = sum(card[-1] in "dh" for card in board)
+    black = len(board) - red
+    if red > black:
+        return {p.id: DUAL_RED for p in hand.players}
     winners = {award["id"] for award in awards if award["amount"] > 0}
-    return {p.id: everyone + (extra if p.id in winners else 0)
-            for p in hand.players if everyone or (extra and p.id in winners)}
+    if black > red:
+        return {pid: DUAL_BLACK for pid in winners}
+    return {p.id: DUAL_RED // 2 + (DUAL_BLACK // 2 if p.id in winners else 0)
+            for p in hand.players}
 
 
 def _boost_pot(winners: list[dict], extra: int) -> dict[int, int]:
@@ -96,7 +102,7 @@ def settlement_bonuses(hand, awards: list[dict], invested: list[int]) -> dict[in
         return _boost_pot([w for w in awards if w["pool"] == 0], stand_bonus(hand.remaining))
     if hand.hex_id not in ("glass", "giant"):
         return {}
-    rate = GLASS_RATE if hand.hex_id == "glass" else GIANT_RATE
+    rate = GLASS_WIN_RATE if hand.hex_id == "glass" else GIANT_RATE
     by_player = defaultdict(list)
     for award in awards:
         by_player[award["id"]].append(award)
@@ -117,7 +123,7 @@ def settlement_bonuses(hand, awards: list[dict], invested: list[int]) -> dict[in
                 win["amount"] += extra
                 change += extra
         elif hand.hex_id == "glass":
-            change = -(paid * rate // 100)
+            change = -(paid * GLASS_LOSS_RATE // 100)
         else:
             continue
         if change:
